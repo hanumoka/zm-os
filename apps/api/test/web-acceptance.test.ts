@@ -97,7 +97,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
     });
     const app=await alice.ok<{id:string}>('/developer/apps','POST',{name:'비공개 작업용 등록명'});
     const other=await alice.ok<{id:string}>('/developer/apps','POST',{name:'별도 외부 앱'});
-    const gameInput=(id:string,notice='개인 메모 저장',displayName?:string)=>({name:displayName??(id===app.id?'웹 인수 메모':'별도 외부 앱'),description:'인수 시험',permissions:['local-storage','app-identity','external-api'],apiOrigins:['http://localhost:4320'],privacyNotice:notice,rightsConfirmed:true});
+    const gameInput=(id:string,notice='개인 메모 저장',displayName?:string)=>({name:displayName??(id===app.id?'웹 인수 메모':'별도 외부 앱'),description:'인수 시험',permissions:['local-storage','app-identity','external-api'],apiOrigins:['http://localhost:4320'],privacyNotice:notice,rightsConfirmed:true,noPaymentsOrAdsConfirmed:true});
     const bundle=()=>createZip([{path:'index.html',data:Buffer.from('<!doctype html><title>인수 시험</title>')}]);
     /** DEC-0264 two-step upload: metadata for a ticket, then the ZIP to that ticket. */
     async function sendVersion(client:Client,id:string,notice?:string,displayName?:string){
@@ -111,6 +111,8 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
     async function release(id:string,version:string){await alice.ok(`/developer/apps/${id}/releases`,'POST',{versionId:version,revision:(await state(id)).revision});}
     async function consent(client:Client,id=app.id){const info=await client.ok<{fingerprint:string}>(`/apps/${id}/consent`);await client.ok(`/me/app-consents/${id}`,'PUT',{fingerprint:info.fingerprint});return info.fingerprint;}
     async function availability(status:string){await owner.ok(`/operator/apps/${app.id}/availability`,'PUT',{status,revision:(await state()).revision,reason:'인수 상태 시험'});}
+    // This file covers the review-on flow (DEC-0180 via DEC-0252 7); review-off is in platform.test.ts.
+    await owner.ok('/operator/settings/game-version-review','PUT',{enabled:true,reason:'검수 켜짐 인수 시험'});
     const v1=await upload(app.id);
     await t.test('소유권 고정·승인된 다른 개발자와 운영자의 대리 변경 거부',async()=>{
       assert.equal((await db.pool.query('SELECT owner_id FROM apps WHERE id=$1',[app.id])).rows[0].owner_id,aliceUser.id);
@@ -124,7 +126,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       }
       assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM versions WHERE app_id=$1',[app.id])).rows[0].n,1);
     });
-    await t.test('검수 전 공개 거부·승인 자체는 공개하지 않음·소유자 공개 뒤 방문자 제한',async()=>{
+    await t.test('검수 켜짐: 검수 전 공개 거부·승인 자체는 공개하지 않음·소유자 공개 뒤 방문자 제한',async()=>{
       assert.equal((await alice.call(`/developer/apps/${app.id}/releases`,'POST',{versionId:v1,revision:0})).status,409);
       await approve(v1);
       assert.equal((await state()).current_version_id,null);assert.equal((await state()).published,false);

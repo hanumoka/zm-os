@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import pg,{type PoolClient} from 'pg';
 import { createZip } from '@zm/cli';
-import { RIGHTS_TEXT_VERSION,type AppSessionView,type GameBundleLimits,type UserView } from '@zm/platform-contracts';
+import { NO_PAYMENTS_OR_ADS_TEXT_VERSION,RIGHTS_TEXT_VERSION,type AppSessionView,type GameReviewSettingView,type GameBundleLimits,type UserView } from '@zm/platform-contracts';
 import { Database } from '../src/db.js';
 import { workOnce } from '../src/worker.js';
 import { hash,secret } from '../src/common.js';
@@ -84,7 +84,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
     });
     const memo=await alice.ok<{id:string}>('/developer/apps','POST',{name:'로컬 메모'}),external=await alice.ok<{id:string}>('/developer/apps','POST',{name:'외부 메모'});
     function gameInput(externalApi=false,description='시험 번들'):Record<string,unknown>{
-      return {name:externalApi?'외부 메모':'로컬 메모',description,permissions:externalApi?['local-storage','app-identity','external-api']:['local-storage'],apiOrigins:externalApi?['http://localhost:4320']:[],privacyNotice:'시험 범위 내에 저장합니다.',rightsConfirmed:true};
+      return {name:externalApi?'외부 메모':'로컬 메모',description,permissions:externalApi?['local-storage','app-identity','external-api']:['local-storage'],apiOrigins:externalApi?['http://localhost:4320']:[],privacyNotice:'시험 범위 내에 저장합니다.',rightsConfirmed:true,noPaymentsOrAdsConfirmed:true};
     }
     async function bundle(extra:Array<{path:string;data:Buffer}>=[]):Promise<Buffer>{
       return createZip([{path:'index.html',data:Buffer.from('<!doctype html><title>시험</title><p>앱 자원</p>')},{path:'한글 폴더/시험 파일.JS',data:Buffer.from('globalThis.assetBoundary = "encoded-path";')},...extra]);
@@ -117,7 +117,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       const game=await alice.ok<{id:string}>('/developer/apps','POST',{name:'번들 형식 시험'});
       const fake=Buffer.from(JSON.stringify({name:'파일 속 이름',version:'9.9.9',apiOrigins:['https://evil.example'],permissions:['external-api']}));
       const first=await upload(alice,game.id,{...gameInput(),name:'등록 화면 이름'},await bundle([{path:'manifest.json',data:fake}]));
-      const second=await upload(alice,game.id,{description:'두 번째',rightsConfirmed:true},await createZip([{path:'index.html',data:Buffer.from('<!doctype html>')},{path:'index.pck',data:Buffer.from('godot')},{path:'Build/g.data',data:Buffer.from('unity')},{path:'Build/g.framework.js.gz',data:Buffer.from('gz')},{path:'music.ogg',data:Buffer.from('ogg')}]));
+      const second=await upload(alice,game.id,{description:'두 번째',rightsConfirmed:true,noPaymentsOrAdsConfirmed:true},await createZip([{path:'index.html',data:Buffer.from('<!doctype html>')},{path:'index.pck',data:Buffer.from('godot')},{path:'Build/g.data',data:Buffer.from('unity')},{path:'Build/g.framework.js.gz',data:Buffer.from('gz')},{path:'music.ogg',data:Buffer.from('ogg')}]));
       assert.deepEqual([first.version,second.version],['1','2']);
       const stored=(await db.pool.query<{sequence:number;manifest:Record<string,unknown>}>('SELECT sequence,manifest FROM versions WHERE app_id=$1 ORDER BY sequence',[game.id])).rows;
       assert.deepEqual(stored.map(row=>row.sequence),[1,2]);
@@ -127,7 +127,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.equal(nested.status,400);assert.match(String(nested.data.message),/폴더 안의 파일을 골라 압축하세요/);
       const missing=await sendVersion(alice,game.id,gameInput(),await createZip([{path:'main.html',data:Buffer.from('<!doctype html>')}]));
       assert.equal(missing.status,400);assert.match(String(missing.data.message),/index\.html/);
-      assert.equal((await sendVersion(alice,game.id,{permissions:[],rightsConfirmed:true})).status,400);
+      assert.equal((await sendVersion(alice,game.id,{permissions:[],rightsConfirmed:true,noPaymentsOrAdsConfirmed:true})).status,400);
       assert.equal((await sendVersion(alice,game.id,{...gameInput(true),apiOrigins:['http://example.test']})).status,400);
       assert.equal((await sendVersion(alice,game.id,{...gameInput(),apiOrigins:['https://api.example.test']})).status,400);
       assert.equal((await alice.call(`/developer/apps/${game.id}/versions`,'POST',await bundle())).status,410);
@@ -185,6 +185,73 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       while(await workOnce(db,cfg)){/* Prepare only this test's queued versions. */}
       await alice.ok(`/developer/apps/${game.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${game.id}/closure-confirmations`,'POST',{reason:'권리 시험 정리'});
     });
+    await t.test('검수 꺼짐 기본값·소유자 직접 공개·유료 판매·광고 없음 확인·운영자 전용 설정 (DEC-0252)',async()=>{
+      // 1) First-release default is off, and only operators read or change the setting.
+      assert.equal((await owner.ok<GameReviewSettingView>('/operator/settings/game-version-review')).enabled,false);
+      assert.equal((await alice.ok<GameReviewSettingView>('/developer/game-version-review')).enabled,false);
+      assert.equal((await alice.call('/operator/settings/game-version-review')).status,403);
+      assert.equal((await alice.call('/operator/settings/game-version-review','PUT',{enabled:true,reason:'회원의 변경 시도'})).status,403);
+      assert.equal((await guest.call('/developer/game-version-review')).status,401);
+      assert.equal((await owner.call('/operator/settings/game-version-review','PUT',{enabled:true})).status,400);
+      const setReview=async(enabled:boolean,reason:string):Promise<void>=>{assert.equal((await owner.ok<GameReviewSettingView>('/operator/settings/game-version-review','PUT',{enabled,reason})).enabled,enabled);};
+      const game=await alice.ok<{id:string}>('/developer/apps','POST',{name:'검수 꺼짐 시험'});
+      const appState=async():Promise<{revision:number;published:boolean;current_version_id:string|null}>=>(await db.pool.query('SELECT revision,published,current_version_id FROM apps WHERE id=$1',[game.id])).rows[0];
+      const release=(client:Client,versionId:string,revision:number):Promise<Result>=>client.call(`/developer/apps/${game.id}/releases`,'POST',{versionId,revision});
+      // 2) While off, the upload needs the owner's no paid sale/ads confirmation besides the rights check.
+      const {noPaymentsOrAdsConfirmed:_omit,...unconfirmed}=gameInput();
+      for(const input of [unconfirmed,{...unconfirmed,noPaymentsOrAdsConfirmed:false}]){
+        const refused=await alice.call(`/developer/apps/${game.id}/version-uploads`,'POST',input);
+        assert.equal(refused.status,400);assert.equal(refused.data.code,'NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED');
+      }
+      const {rightsConfirmed:_rights,...noRights}=gameInput();
+      assert.equal((await alice.call(`/developer/apps/${game.id}/version-uploads`,'POST',noRights)).data.code,'RIGHTS_CONFIRMATION_REQUIRED');
+      const first=await upload(alice,game.id);assert.ok(await workOnce(db,cfg));
+      const record=(await db.pool.query<{no_payments_ads_confirmed_by:string;no_payments_ads_confirmed_at:Date|null;no_payments_ads_text_version:string}>('SELECT no_payments_ads_confirmed_by,no_payments_ads_confirmed_at,no_payments_ads_text_version FROM versions WHERE id=$1',[first.id])).rows[0]!;
+      assert.equal(record.no_payments_ads_confirmed_by,aliceUser.id);assert.ok(record.no_payments_ads_confirmed_at);assert.equal(record.no_payments_ads_text_version,NO_PAYMENTS_OR_ADS_TEXT_VERSION);
+      // 3) Uploading does not publish; before publication only the owner can run the version.
+      assert.equal((await appState()).current_version_id,null);assert.equal((await guest.call(`/store/apps/${game.id}`)).status,404);
+      assert.equal((await bob.call('/preview-sessions','POST',{versionId:first.id,confirmed:true})).status,404);
+      assert.equal((await owner.call('/preview-sessions','POST',{versionId:first.id,confirmed:true})).status,404);
+      assert.notEqual((await bob.call('/app-sessions','POST',{appId:game.id})).status,200);
+      assert.equal((await alice.ok<AppSessionView>('/preview-sessions','POST',{versionId:first.id,confirmed:true})).isPreview,true);
+      // 4) Another member cannot publish; the owner publishes without any operator approval.
+      assert.equal((await release(bob,first.id,(await appState()).revision)).status,403);
+      await alice.ok(`/developer/apps/${game.id}/releases`,'POST',{versionId:first.id,revision:(await appState()).revision});
+      const released=(await db.pool.query<{review_status:string;published_without_review_at:Date|null}>('SELECT review_status,published_without_review_at FROM versions WHERE id=$1',[first.id])).rows[0]!;
+      assert.equal(released.review_status,'not_submitted');assert.ok(released.published_without_review_at);
+      assert.equal((await guest.call(`/store/apps/${game.id}`)).status,200);
+      await consent(bob,game.id);assert.equal((await bob.call('/app-sessions','POST',{appId:game.id})).status,200);
+      const releaseAudit=(await db.pool.query<{detail:{versionId:string;review:string}}>("SELECT detail FROM audit_events WHERE action='app.released' AND target_id=$1",[game.id])).rows;
+      assert.deepEqual(releaseAudit.map(row=>row.detail),[{versionId:first.id,review:'off'}]);
+      // 5) A new version does not change the public version until the owner publishes it.
+      const second=await upload(alice,game.id);assert.ok(await workOnce(db,cfg));
+      assert.equal((await appState()).current_version_id,first.id);assert.equal((await guest.ok<{version:string}>(`/store/apps/${game.id}`)).version,'1');
+      // 6) Operator stop still blocks publication.
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'normal_suspended',reason:'공개 차단 확인',revision:(await appState()).revision});
+      const stopped=await release(alice,second.id,(await appState()).revision);assert.equal(stopped.status,409);assert.equal(stopped.data.code,'PUBLICATION_BLOCKED');
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'allowed',reason:'차단 해제',revision:(await appState()).revision});
+      // 7) Review on: a version needs approval; a version uploaded without the confirmation is accepted.
+      await setReview(true,'검수 켜짐 동작 확인');
+      assert.equal((await alice.ok<GameReviewSettingView>('/developer/game-version-review')).enabled,true);
+      const notApproved=await release(alice,second.id,(await appState()).revision);assert.equal(notApproved.status,409);assert.equal(notApproved.data.code,'VERSION_NOT_APPROVED');
+      // Publishing again is a new publication request, so the self-published current version needs approval now.
+      assert.equal((await guest.call(`/store/apps/${game.id}`)).status,200,'turning review on keeps already published versions');
+      await alice.ok(`/developer/apps/${game.id}/publication`,'PUT',{published:false,revision:(await appState()).revision});
+      const republish=await alice.call(`/developer/apps/${game.id}/publication`,'PUT',{published:true,revision:(await appState()).revision});assert.equal(republish.status,409);assert.equal(republish.data.code,'VERSION_NOT_APPROVED');
+      const unconfirmedVersion=await upload(alice,game.id,unconfirmed);assert.ok(await workOnce(db,cfg));
+      const rejected=await upload(alice,game.id);assert.ok(await workOnce(db,cfg));
+      await alice.ok(`/developer/versions/${rejected.id}/submit`,'POST',{});await owner.ok(`/operator/versions/${rejected.id}/decisions`,'POST',{decision:'rejected',reason:'반려 확인'});
+      await alice.ok(`/developer/versions/${second.id}/submit`,'POST',{});await owner.ok(`/operator/versions/${second.id}/decisions`,'POST',{decision:'approved',reason:'승인 확인'});
+      await alice.ok(`/developer/apps/${game.id}/releases`,'POST',{versionId:second.id,revision:(await appState()).revision});
+      assert.equal((await guest.ok<{version:string}>(`/store/apps/${game.id}`)).version,'2');
+      // 8) Review off again: no confirmation or an operator rejection keeps a version unpublished.
+      await setReview(false,'첫 버전 기본값으로 복귀');
+      const missing=await release(alice,unconfirmedVersion.id,(await appState()).revision);assert.equal(missing.status,409);assert.equal(missing.data.code,'NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED');
+      const refused=await release(alice,rejected.id,(await appState()).revision);assert.equal(refused.status,409);assert.equal(refused.data.code,'VERSION_REJECTED');
+      const settingAudit=(await db.pool.query<{actor_id:string;detail:{enabled:boolean;previous:boolean;reason:string}}>("SELECT actor_id,detail FROM audit_events WHERE action='setting.game_version_review' ORDER BY created_at DESC LIMIT 2")).rows;
+      assert.deepEqual(settingAudit.map(row=>[row.actor_id,row.detail.enabled,row.detail.previous]),[[ownerUser.id,false,true],[ownerUser.id,true,false]]);
+      await alice.ok(`/developer/apps/${game.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${game.id}/closure-confirmations`,'POST',{reason:'검수 꺼짐 시험 정리'});
+    });
     await t.test('파일 기록 뒤 DB INSERT 실패 시 업로드 원문과 행을 함께 정리',async()=>{
       const before=(await readdir(join(files,'uploads'))).sort();
       await db.pool.query("CREATE FUNCTION reject_trial_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.manifest->>'description'='DB 실패 주입' THEN PERFORM pg_sleep(1); RAISE EXCEPTION 'injected version insert failure'; END IF; RETURN NEW; END $$");
@@ -222,7 +289,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       }finally{resumeCommit();await oldWorker;await delayed.close();}
     });
     let externalPreviewUserId='',externalLiveUserId='';
-    await t.test('비공개 미리보기는 소유자·운영자와 검사 통과 판에 한정',async()=>{
+    await t.test('비공개 미리보기는 소유자(검수 켜짐이면 운영자도)와 검사 통과 판에 한정',async()=>{
       const draft=await alice.ok<{id:string}>('/developer/apps','POST',{name:'비공개 미리보기 시험'});
       const version=await upload(alice,draft.id);
       assert.equal((await alice.call('/preview-sessions','POST',{versionId:version.id,confirmed:true})).status,409);
@@ -230,7 +297,11 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       await workOnce(db,cfg);
       assert.equal((await guest.call(`/store/apps/${draft.id}`)).status,404);
       const preview=await alice.ok<AppSessionView>('/preview-sessions','POST',{versionId:version.id,confirmed:true});assert.equal(preview.isPreview,true);assert.equal(preview.versionId,version.id);
+      // DEC-0252 3: with review off only the owner previews; operators preview others' drafts only to review.
+      assert.equal((await owner.call('/preview-sessions','POST',{versionId:version.id,confirmed:true})).status,404);
+      await owner.ok('/operator/settings/game-version-review','PUT',{enabled:true,reason:'운영자 검수 미리보기 확인'});
       assert.equal((await owner.ok<AppSessionView>('/preview-sessions','POST',{versionId:version.id,confirmed:true})).isPreview,true);
+      await owner.ok('/operator/settings/game-version-review','PUT',{enabled:false,reason:'첫 버전 기본값으로 복귀'});
       assert.equal((await bob.call(`/app-sessions/${preview.id}`)).status,403);assert.equal((await fetch(preview.documentUrl)).status,200);
       const record=(await db.pool.query('SELECT review_status FROM versions WHERE id=$1',[version.id])).rows[0];assert.equal(record?.review_status,'not_submitted');assert.equal((await guest.call(`/store/apps/${draft.id}`)).status,404);
       await consent(alice,memo.id);const published=await alice.ok<AppSessionView>('/app-sessions','POST',{appId:memo.id});const sameAppPreview=await alice.ok<AppSessionView>('/preview-sessions','POST',{versionId:memoVersion,confirmed:true});assert.notEqual(sameAppPreview.appUserId,published.appUserId);

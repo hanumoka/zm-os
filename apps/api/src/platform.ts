@@ -10,8 +10,10 @@ import {
   appTypeSchema,
   gameVersionInputSchema,
   GAME_ENTRY,
+  NO_PAYMENTS_OR_ADS_TEXT_VERSION,
   RIGHTS_TEXT_VERSION,
   type AppManifest,
+  type GameReviewSettingView,
   type GameBundleLimits,
   type GameUploadTicket,
   type GameVersionMetadata,
@@ -61,6 +63,9 @@ import {
   launch,
   preview,
   validSession,
+  RELEASED_VERSION_SQL,
+  gameReviewEnabled,
+  clearForPublication,
   sessionView,
   exchange,
   introspect,
@@ -84,11 +89,27 @@ const revisionSchema = z.number().int().nonnegative();
 const UPLOAD_TICKET_SECONDS = 3600;
 const uploadPathPattern =
   /^\/developer\/apps\/[^/]+\/version-uploads\/[^/]+$/;
+/** Upload metadata kept on a ticket; confirmations are stored in their own columns. */
+type UploadInput = Omit<
+  GameVersionMetadata,
+  "rightsConfirmed" | "noPaymentsOrAdsConfirmed"
+>;
+/** DEC-0252 operator setting as shown to operators and owners. */
+async function reviewSetting(db: PoolClient): Promise<GameReviewSettingView> {
+  const row = await one<{ value: unknown; updated_at: Date }>(
+    db,
+    "SELECT value,updated_at FROM platform_settings WHERE key='game_version_review'",
+  );
+  return {
+    enabled: row?.value === true,
+    updatedAt: row ? row.updated_at.toISOString() : null,
+  };
+}
 /** Run metadata for a game version, built from the upload request (DEC-0264). */
 function gameManifest(
   app: AppRow,
   sequence: number,
-  input: Omit<GameVersionMetadata, "rightsConfirmed">,
+  input: UploadInput,
 ): AppManifest {
   return {
     schemaVersion: 1,
@@ -227,13 +248,16 @@ export class Platform {
       return await this.db.transaction(async (db) => {
         const { a, app } = await ticketFor(db);
         const ticket = await one<{
-          input: Omit<GameVersionMetadata, "rightsConfirmed">;
+          input: UploadInput;
           rights_confirmed_by: string;
           rights_confirmed_at: Date;
           rights_text_version: string;
+          no_payments_ads_confirmed_by: string | null;
+          no_payments_ads_confirmed_at: Date | null;
+          no_payments_ads_text_version: string | null;
         }>(
           db,
-          "DELETE FROM version_uploads WHERE id=$1 AND app_id=$2 AND user_id=$3 RETURNING input,rights_confirmed_by,rights_confirmed_at,rights_text_version",
+          "DELETE FROM version_uploads WHERE id=$1 AND app_id=$2 AND user_id=$3 RETURNING input,rights_confirmed_by,rights_confirmed_at,rights_text_version,no_payments_ads_confirmed_by,no_payments_ads_confirmed_at,no_payments_ads_text_version",
           [uploadId, app.id, a.id],
         );
         ensure(ticket, 409, "UPLOAD_CONSUMED", "이미 처리했거나 취소된 업로드입니다.");
@@ -255,7 +279,7 @@ export class Platform {
         stored = join(this.cfg.files, "uploads", `${versionId}.zip`);
         await rename(incoming, stored);
         await db.query(
-          "INSERT INTO versions(id,app_id,version,sequence,manifest,hash,consent_hash,rights_confirmed_by,rights_confirmed_at,rights_text_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          "INSERT INTO versions(id,app_id,version,sequence,manifest,hash,consent_hash,rights_confirmed_by,rights_confirmed_at,rights_text_version,no_payments_ads_confirmed_by,no_payments_ads_confirmed_at,no_payments_ads_text_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
           [
             versionId,
             app.id,
@@ -267,6 +291,9 @@ export class Platform {
             ticket.rights_confirmed_by,
             ticket.rights_confirmed_at,
             ticket.rights_text_version,
+            ticket.no_payments_ads_confirmed_by,
+            ticket.no_payments_ads_confirmed_at,
+            ticket.no_payments_ads_text_version,
           ],
         );
         await db.query("INSERT INTO bundle_jobs(id,version_id) VALUES($1,$2)", [
@@ -277,6 +304,7 @@ export class Platform {
           hash: digest,
           sequence,
           rightsTextVersion: ticket.rights_text_version,
+          noPaymentsOrAdsTextVersion: ticket.no_payments_ads_text_version,
         });
         res.removeHeader("Connection");
         return camel(
@@ -860,7 +888,7 @@ export class Platform {
       }>(
         `SELECT c.app_id,COALESCE(v.manifest->>'name',app.name) AS name,c.revoked_at,
           COALESCE(app.published AND app.availability='allowed' AND app.closure<>'closed'
-            AND v.validation_status='passed' AND v.review_status='approved',false) AS available
+            AND ${RELEASED_VERSION_SQL},false) AS available
           FROM consents c JOIN apps app ON app.id=c.app_id
           LEFT JOIN versions v ON v.id=app.current_version_id
           WHERE c.user_id=$1 ORDER BY name,c.app_id`,
@@ -1060,8 +1088,31 @@ export class Platform {
         ]))!,
       );
     }
+    // Owners need the review mode to know whether a version needs approval before publication.
+    if (method === "GET" && path === "/developer/game-version-review")
+      return reviewSetting(db);
     if (segments[0] === "operator")
       ensure(a.operator, 403, "OPERATOR_REQUIRED");
+    if (method === "GET" && path === "/operator/settings/game-version-review")
+      return reviewSetting(db);
+    if (method === "PUT" && path === "/operator/settings/game-version-review") {
+      // DEC-0252 1·7: operator-only switch; applies to publication requests made afterwards.
+      const data = z
+        .object({ enabled: z.boolean(), reason: reasonSchema })
+        .strict()
+        .parse(body);
+      const previous = await gameReviewEnabled(db);
+      await db.query(
+        "INSERT INTO platform_settings(key,value,updated_by,updated_at) VALUES('game_version_review',$1,$2,now()) ON CONFLICT(key) DO UPDATE SET value=$1,updated_by=$2,updated_at=now()",
+        [JSON.stringify(data.enabled), a.id],
+      );
+      await audit(db, a.id, "setting.game_version_review", "game_version_review", {
+        enabled: data.enabled,
+        previous,
+        reason: data.reason,
+      });
+      return reviewSetting(db);
+    }
     if (method === "GET" && path === "/operator/developer-applications")
       return (
         await db.query(
@@ -1167,16 +1218,43 @@ export class Platform {
           "RIGHTS_CONFIRMATION_REQUIRED",
           "게임과 그 안의 그림·소리·코드를 공개할 권리가 있는지 확인해 주세요.",
         );
-        const { rightsConfirmed: _confirmed, ...input } =
-          gameVersionInputSchema.parse(body);
+        // DEC-0252 4: while review is off the owner confirms no paid sale/ads on every upload.
+        // While review is on it is optional; if sent it is kept so the version can be
+        // self-published should review be turned off later.
+        const noPaymentsOrAds =
+          (body as { noPaymentsOrAdsConfirmed?: unknown })
+            .noPaymentsOrAdsConfirmed === true;
+        ensure(
+          noPaymentsOrAds || (await gameReviewEnabled(db)),
+          400,
+          "NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED",
+          "이 버전에 유료 판매·결제 기능과 광고 SDK·광고 수익화가 없는지 확인해 주세요.",
+        );
+        const {
+          rightsConfirmed: _confirmed,
+          noPaymentsOrAdsConfirmed: _noPaymentsOrAds,
+          ...input
+        } = gameVersionInputSchema.parse(body);
         await db.query("DELETE FROM version_uploads WHERE expires_at<now()");
         const id = randomUUID();
         const expiresAt = new Date(Date.now() + UPLOAD_TICKET_SECONDS * 1000);
         await db.query(
-          "INSERT INTO version_uploads(id,app_id,user_id,input,expires_at,rights_confirmed_by,rights_confirmed_at,rights_text_version) VALUES($1,$2,$3,$4,$5,$3,now(),$6)",
-          [id, app.id, a.id, input, expiresAt, RIGHTS_TEXT_VERSION],
+          "INSERT INTO version_uploads(id,app_id,user_id,input,expires_at,rights_confirmed_by,rights_confirmed_at,rights_text_version,no_payments_ads_confirmed_by,no_payments_ads_confirmed_at,no_payments_ads_text_version) VALUES($1,$2,$3,$4,$5,$3,now(),$6,CASE WHEN $7 THEN $3::uuid END,CASE WHEN $7 THEN now() END,CASE WHEN $7 THEN $8 END)",
+          [
+            id,
+            app.id,
+            a.id,
+            input,
+            expiresAt,
+            RIGHTS_TEXT_VERSION,
+            noPaymentsOrAds,
+            NO_PAYMENTS_OR_ADS_TEXT_VERSION,
+          ],
         );
-        await audit(db, a.id, "version.upload_prepared", id, { appId: app.id });
+        await audit(db, a.id, "version.upload_prepared", id, {
+          appId: app.id,
+          noPaymentsOrAdsConfirmed: noPaymentsOrAds,
+        });
         const ticket: GameUploadTicket = {
           uploadId: id,
           expiresAt: expiresAt.toISOString(),
@@ -1217,18 +1295,15 @@ export class Platform {
           }
         }
         ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
-        const version = await one(
-          db,
-          "SELECT 1 FROM versions WHERE id=$1 AND app_id=$2 AND validation_status='passed' AND review_status='approved'",
-          [data.versionId, app.id],
-        );
-        ensure(version, 409, "VERSION_NOT_APPROVED");
+        const reviewOn = await gameReviewEnabled(db);
+        await clearForPublication(db, app.id, data.versionId, reviewOn);
         await db.query(
           "UPDATE apps SET current_version_id=$1,published=true,revision=revision+1 WHERE id=$2",
           [data.versionId, app.id],
         );
         await audit(db, a.id, "app.released", app.id, {
           versionId: data.versionId,
+          review: reviewOn ? "on" : "off",
         });
         if (key)
           await db.query(
@@ -1243,19 +1318,25 @@ export class Platform {
           .strict()
           .parse(body);
         ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
+        const reviewOn = await gameReviewEnabled(db);
         if (data.published) {
           ensure(
             app.availability === "allowed" && app.closure === "open",
             409,
             "PUBLICATION_BLOCKED",
           );
-          await currentVersion(db, app);
+          // Publishing again is a new publication request: the current review mode applies.
+          const current = await currentVersion(db, app);
+          await clearForPublication(db, app.id, current.id, reviewOn);
         }
         await db.query(
           "UPDATE apps SET published=$1,revision=revision+1 WHERE id=$2",
           [data.published, app.id],
         );
-        await audit(db, a.id, "app.publication", app.id, data);
+        await audit(db, a.id, "app.publication", app.id, {
+          ...data,
+          ...(data.published ? { review: reviewOn ? "on" : "off" } : {}),
+        });
         return { ok: true };
       }
       if (method === "POST" && segments[3] === "closure-requests") {
