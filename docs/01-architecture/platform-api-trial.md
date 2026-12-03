@@ -69,14 +69,13 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | GET /operator/users | 사용자 최소 객체[] |
 | GET /operator/members?q= | 운영자 전용. 회원을 ID·이메일 로그인 주소(정확히) 또는 제작자 이름 일부로 찾는다(탈퇴 제외) → `OperatorMemberView[]`(정지 사유·정지/해제 이력 최근 20건) |
 | PUT /operator/users/:id/availability | `{status:'active'|'suspended',reason}`. 사유 필수, 같은 상태는 409 `ALREADY_SUSPENDED`·`NOT_SUSPENDED`. 정지된 회원은 로그인해도 올리기·내 게임·플레이가 막히고(403 `ACCOUNT_SUSPENDED`) 데이터는 남는다. 그 회원의 게임은 중지되지 않으며 해제해도 따로 한 게임 중지는 풀리지 않는다(zm-docs DEC-0271). 감사 기록 `user.availability` |
-| POST /apps/:id/reports | `{reason}` |
-| GET /me/reports 또는 /operator/reports | 본인 또는 운영자 범위의 신고[] |
-| POST /operator/reports/:id/decisions | `{status:'resolved'|'dismissed',reason}` |
+| (게임 신고) | 없음. 첫 버전에는 게임 신고를 두지 않는다(zm-docs DEC-0256). 예전 `POST /apps/:id/reports`·`GET /me/reports`·`GET /operator/reports`·`POST /operator/reports/:id/decisions`는 404. 남은 `reports` 행은 보여 주지 않는다 |
 | POST /me/withdrawal/prepare | 최근 재인증 → `{receiptId,lookupSecret}`. 링크를 먼저 보관, 탈퇴는 아직 접수하지 않음 |
-| POST /me/withdrawal | `{confirmed:true,receiptId}` + 최근 재인증 → `{status}`. 응답 유실 뒤에도 미리 보관한 링크로 조회 |
+| GET /me/withdrawal | → `WithdrawalPreview` `{gamesToDelete}`. 탈퇴 확인 화면이 함께 삭제될 게임 수를 보여 준다(zm-docs DEC-0272 4). 정지된 회원의 제한 세션도 부를 수 있다 |
+| POST /me/withdrawal | `{confirmed:true,receiptId,gamesToDelete?}` + 최근 재인증 → `{status:'withdrawn',deletedGames}`. 같은 트랜잭션에서 그 회원의 게임을 공개 상태와 관계없이 모두 `DELETE /developer/apps/:id`와 같은 단계로 삭제한다(실행 권한 종료·모든 버전 파일 정리 시작, zm-docs DEC-0272 2·3). 소유 게임은 더 이상 탈퇴를 막지 않는다. `gamesToDelete`를 보내면 지금 수와 같아야 한다(다르면 409 `WITHDRAWAL_GAMES_CHANGED`). 정지된 회원도 탈퇴한다(DEC-0272 7). 응답 유실 뒤에도 미리 보관한 링크로 조회 |
 | GET /developer/deletion-requests | 본인 앱의 외부 삭제 요청[] |
 | POST /developer/deletion-requests/:id/results | `{status:'processing'|'developer_reported_completed'|'needs_attention',note}` |
-| GET /withdrawal-status | `Authorization: Bearer <조회비밀>` → 최소 삭제 상태. external 항목은 `{appId,appName,status}` |
+| GET /withdrawal-status | `Authorization: Bearer <조회비밀>` → 최소 삭제 상태. `platformStatus`는 계정 정리만 뜻한다. `games`는 `{deleted,fileCleanup:'in_progress'|'completed'|'no_games'}`로 탈퇴가 지운 게임의 파일 정리를 따로 알린다(DEC-0272 6). external 항목은 `{appId,appName,status}` |
 | POST /developer/apps/:id/closure-requests | 소유자 종료 신청 |
 | POST /operator/apps/:id/closure-confirmations | `{reason}` → 종료확인 |
 | POST /developer/apps/:id/credentials | 서버 자격 발급·회전. 응답을 한 번만 표시 |

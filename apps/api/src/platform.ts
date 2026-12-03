@@ -25,7 +25,6 @@ import { readWorkspace, writeWorkspace } from "./workspace.js";
 import { EmailAuth, isEmailRoute } from "./email-auth.js";
 import { mailboxUrl } from "./mail.js";
 import { cloudRequest, clearCloud } from "./cloud.js";
-import { queueDeletedGameFiles } from "./game-files.js";
 import { operatorGames, operatorMembers } from "./operator.js";
 import type { Config } from "./config.js";
 import {
@@ -76,6 +75,7 @@ import {
   exchange,
   introspect,
   endRunGrants,
+  deleteGameNow,
   isPublicGame,
 } from "./apps.js";
 
@@ -102,6 +102,18 @@ type UploadInput = Omit<
   GameVersionMetadata,
   "rightsConfirmed" | "noPaymentsOrAdsConfirmed"
 >;
+/** Games a withdrawal deletes: every game of the member not deleted yet, locked (DEC-0272 2). */
+async function withdrawalGames(
+  db: PoolClient,
+  userId: string,
+): Promise<Array<{ id: string; published: boolean; availability: string }>> {
+  return (
+    await db.query<{ id: string; published: boolean; availability: string }>(
+      "SELECT id,published,availability FROM apps WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+      [userId],
+    )
+  ).rows;
+}
 /** Stores a member's public creator name after the DEC-0280 6 minimal rules. */
 async function setCreatorName(
   db: PoolClient,
@@ -786,8 +798,24 @@ export class Platform {
           [row.id],
         )
       ).rows.map(camel);
+      // DEC-0272 6: the deleted games' file cleanup is reported on its own. It is completed only
+      // when every version's cleanup job has confirmed the files are gone.
+      const games = await one<{ deleted: number; pending: number }>(
+        db,
+        `SELECT count(DISTINCT g.app_id)::int AS deleted,
+           count(c.id) FILTER (WHERE c.status<>'completed')::int AS pending
+         FROM withdrawal_games g LEFT JOIN game_file_cleanups c ON c.app_id=g.app_id
+         WHERE g.withdrawal_id=$1`,
+        [row.id],
+      );
+      const deleted = games?.deleted ?? 0;
       return {
         platformStatus: row.platform_status,
+        games: {
+          deleted,
+          fileCleanup:
+            deleted === 0 ? "no_games" : (games?.pending ?? 0) > 0 ? "in_progress" : "completed",
+        },
         external,
         localDevice: "not_verified",
         otherDevices: "not_verified",
@@ -1213,6 +1241,13 @@ export class Platform {
         })
         .strict()
         .parse(body);
+      // Ordered against a withdrawal of the same member, which locks this row first (DEC-0272 2).
+      ensure(
+        await one(db, "SELECT 1 FROM users WHERE id=$1 AND status='active' FOR NO KEY UPDATE", [a.id]),
+        401,
+        "LOGIN_REQUIRED",
+        "로그인이 필요합니다.",
+      );
       // DEC-0280 1: the first game needs a creator name. A member who already has one keeps it;
       // renaming is done on the account screen.
       const member = await one<{ creator_name: string | null }>(
@@ -1252,15 +1287,9 @@ export class Platform {
         .parse(body);
       const app = await owned(db, at(2), a);
       ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
-      await db.query(
-        "UPDATE apps SET deleted_at=now(),published=false,revision=revision+1 WHERE id=$1",
-        [app.id],
-      );
       // 4) No new launches, and issued run grants end now: open play screens close at their next check.
-      const revokedSessions = await endRunGrants(db, app.id);
-      await db.query("DELETE FROM version_uploads WHERE app_id=$1", [app.id]);
       // 5-6) Bundle file cleanup of every version starts without waiting; nothing else is removed.
-      const versions = await queueDeletedGameFiles(db, app.id);
+      const { revokedSessions, versions } = await deleteGameNow(db, app.id);
       await audit(db, a.id, "app.deleted", app.id, {
         published: app.published,
         availability: app.availability,
@@ -1708,50 +1737,9 @@ export class Platform {
       await audit(db, a.id, "user.availability", id, data);
       return { ok: true };
     }
-    if (
-      method === "POST" &&
-      segments[0] === "apps" &&
-      segments[2] === "reports"
-    ) {
-      const data = z.object({ reason: reasonSchema }).strict().parse(body),
-        appId = at(1);
-      await currentVersion(db, await requireApp(db, appId), true);
-      await db.query(
-        "INSERT INTO reports(id,user_id,app_id,reason) VALUES($1,$2,$3,$4)",
-        [randomUUID(), a.id, appId, data.reason],
-      );
-      return { ok: true };
-    }
-    if (method === "GET" && path === "/me/reports")
-      return (
-        await db.query(
-          "SELECT id,app_id,reason,status,resolution FROM reports WHERE user_id=$1",
-          [a.id],
-        )
-      ).rows.map(camel);
-    if (method === "GET" && path === "/operator/reports")
-      return (await db.query("SELECT * FROM reports")).rows.map(camel);
-    if (
-      method === "POST" &&
-      segments[0] === "operator" &&
-      segments[1] === "reports" &&
-      segments[3] === "decisions"
-    ) {
-      const data = z
-        .object({
-          status: z.enum(["resolved", "dismissed"]),
-          reason: reasonSchema,
-        })
-        .strict()
-        .parse(body);
-      const result = await db.query(
-        "UPDATE reports SET status=$1,resolution=$2 WHERE id=$3",
-        [data.status, data.reason, at(2)],
-      );
-      ensure(result.rowCount, 404, "NOT_FOUND");
-      await audit(db, a.id, "report.resolved", at(2), data);
-      return { ok: true };
-    }
+    // DEC-0256: no game reports in the first release. The virtual-OS app report routes (report,
+    // my reports, the operator report queue and its decisions) are gone; every report row was about
+    // a game. Old rows stay in `reports` untouched and are not shown.
     if (method === "POST" && path === "/me/withdrawal/prepare") {
       z.object({}).strict().parse(body);
       recentAuth(a);
@@ -1763,9 +1751,28 @@ export class Platform {
       );
       return { receiptId: id, lookupSecret };
     }
+    if (method === "GET" && path === "/me/withdrawal")
+      // DEC-0272 4: the confirmation screen shows how many games the withdrawal deletes. Suspended
+      // members reach this through the restricted session too (DEC-0272 7).
+      return {
+        gamesToDelete:
+          (
+            await one<{ n: number }>(
+              db,
+              "SELECT count(*)::int AS n FROM apps WHERE owner_id=$1 AND deleted_at IS NULL",
+              [a.id],
+            )
+          )?.n ?? 0,
+      };
     if (method === "POST" && path === "/me/withdrawal") {
       const data = z
-        .object({ confirmed: z.literal(true), receiptId: idSchema })
+        .object({
+          confirmed: z.literal(true),
+          receiptId: idSchema,
+          // The count the screen showed. When given it must still be true, so a game added in
+          // another tab is never deleted without being counted on the confirmation screen.
+          gamesToDelete: z.number().int().nonnegative().optional(),
+        })
         .strict()
         .parse(body);
       recentAuth(a);
@@ -1775,18 +1782,29 @@ export class Platform {
         "OPERATOR_TRANSFER_REQUIRED",
         "운영자 역할을 먼저 정리해야 합니다.",
       );
-      const app = await one(
+      // The member row lock orders this against game registration, and the game row locks order it
+      // against every owner change, so no game of a withdrawn member is left undeleted.
+      const member = await one<{ status: string }>(
         db,
-        "SELECT 1 FROM apps WHERE owner_id=$1 AND closure<>'closed' AND deleted_at IS NULL",
+        "SELECT status FROM users WHERE id=$1 FOR UPDATE",
         [a.id],
       );
-      if (app) return { status: "owner_closure_required" };
+      ensure(member && member.status !== "withdrawn", 401, "LOGIN_REQUIRED", "로그인이 필요합니다.");
       const receipt = await one<{ secret_hash: string; expires_at: Date }>(
         db,
         "SELECT secret_hash,expires_at FROM withdrawal_receipts WHERE id=$1 AND user_id=$2 AND expires_at>now()",
         [data.receiptId, a.id],
       );
       ensure(receipt, 409, "WITHDRAWAL_RECEIPT_REQUIRED");
+      // DEC-0272 2-3: every game of the member, public, unpublished or operator-stopped, is deleted
+      // with the withdrawal. Nothing blocks it any more.
+      const games = await withdrawalGames(db, a.id);
+      ensure(
+        data.gamesToDelete === undefined || data.gamesToDelete === games.length,
+        409,
+        "WITHDRAWAL_GAMES_CHANGED",
+        "함께 삭제될 게임 수가 바뀌었습니다. 탈퇴 화면을 다시 확인해 주세요.",
+      );
       const id = randomUUID();
       await db.query(
         "INSERT INTO withdrawals(id,user_id,secret_hash,expires_at) VALUES($1,$2,$3,$4)",
@@ -1796,6 +1814,21 @@ export class Platform {
         "INSERT INTO deletion_requests(id,withdrawal_id,app_id,app_user_id) SELECT gen_random_uuid(),$1,au.app_id,au.id FROM app_users au WHERE au.user_id=$2 AND EXISTS(SELECT 1 FROM app_sessions s JOIN versions v ON v.id=s.version_id WHERE s.app_user_id=au.id AND v.manifest->'permissions' ? 'external-api')",
         [id, a.id],
       );
+      // Same steps as the owner's delete (DEC-0258), in this transaction: if any step fails, the
+      // member is not withdrawn and no game is deleted.
+      for (const game of games) {
+        const result = await deleteGameNow(db, game.id);
+        await db.query(
+          "INSERT INTO withdrawal_games(withdrawal_id,app_id) VALUES($1,$2)",
+          [id, game.id],
+        );
+        await audit(db, a.id, "app.deleted", game.id, {
+          published: game.published,
+          availability: game.availability,
+          withdrawal: id,
+          ...result,
+        });
+      }
       await db.query("UPDATE users SET status='withdrawn' WHERE id=$1", [a.id]);
       await db.query("DELETE FROM email_credentials WHERE user_id=$1", [a.id]);
       await revokePendingIdentityProofs(db,a.id);
@@ -1804,9 +1837,13 @@ export class Platform {
         [a.id],
       );
       await db.query("DELETE FROM web_sessions WHERE user_id=$1", [a.id]);
-      await audit(db, a.id, "user.withdrawn", id);
+      // DEC-0272 7: a suspended member may withdraw; it is recorded, never an unsuspension.
+      await audit(db, a.id, "user.withdrawn", id, {
+        previousStatus: member.status,
+        deletedGames: games.length,
+      });
       res.clearCookie("zm_session", { path: "/" });
-      return { status: "withdrawn" };
+      return { status: "withdrawn", deletedGames: games.length };
     }
     if (method === "GET" && path === "/developer/deletion-requests")
       return (

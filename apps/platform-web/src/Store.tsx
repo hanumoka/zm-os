@@ -7,7 +7,7 @@ import type {
 } from "@zm/platform-contracts";
 import { clearAppStorage } from "@zm/host-bridge";
 import { api, assertCurrentUser, errorMessage } from "./api";
-import { Empty, Field, Modal, SectionTitle } from "./components";
+import { Empty, Modal, SectionTitle } from "./components";
 import { categories, appTypes, type RunAction } from "./types";
 interface Consent {
   fingerprint: string;
@@ -51,7 +51,6 @@ export function Store({
   const [loadError, setLoadError] = useState("");
   const [selected, setSelected] = useState<AvailableApp | null>(null);
   const [consent, setConsent] = useState<Consent | null>(null);
-  const [reportReason, setReportReason] = useState("");
   const userId = user?.id;
   useEffect(() => {
     let active = true;
@@ -381,38 +380,6 @@ export function Store({
               </div>
             </details>
           )}
-          <details>
-            <summary>앱 신고</summary>
-            <p>
-              신고 내용은 운영자에게만 전달됩니다. 신고만으로 앱이 자동
-              중지되지는 않습니다.
-            </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!user) return onLogin();
-                void run(async () => {
-                  await api(`/apps/${selected.id}/reports`, "POST", {
-                    reason: reportReason,
-                  });
-                  setReportReason("");
-                }, "신고를 접수했습니다.");
-              }}
-            >
-              <Field label="신고 사유">
-                <textarea
-                  required
-                  minLength={3}
-                  maxLength={2000}
-                  value={reportReason}
-                  onChange={(e) => setReportReason(e.target.value)}
-                />
-              </Field>
-              <button disabled={busy} type="submit">
-                비공개 신고 접수
-              </button>
-            </form>
-          </details>
         </Modal>
       )}
     </>

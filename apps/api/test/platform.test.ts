@@ -694,14 +694,18 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       if(outcomes[0]!.status===200){assert.equal(after.published,true);assert.equal(after.availability,'allowed');}
       else{assert.equal(after.availability,'stopped');await appState(memo.id,'allowed');}
     });
-    await t.test('신고 비공개·신고만으로 중지되지 않음',async()=>{
-      await bob.ok(`/apps/${external.id}/reports`,'POST',{reason:'시험 신고'});const list=await bob.ok<Array<{id:string}>>('/me/reports');assert.equal(list.length,1);assert.equal((await alice.ok<unknown[]>('/me/reports')).length,0);
-      await owner.ok(`/operator/reports/${list[0]!.id}/decisions`,'POST',{status:'resolved',reason:'검토 완료'});assert.equal((await guest.call(`/store/apps/${external.id}`)).status,200);
+    await t.test('게임 신고는 받지 않음: 신고 접수·내 신고·운영자 신고 처리 경로 없음 (DEC-0256)',async()=>{
+      for(const [client,path,method,data] of [
+        [bob,`/apps/${external.id}/reports`,'POST',{reason:'시험 신고'}],
+        [bob,'/me/reports','GET',undefined],
+        [owner,'/operator/reports','GET',undefined],
+        [owner,`/operator/reports/${external.id}/decisions`,'POST',{status:'resolved',reason:'검토 완료'}],
+      ] as Array<[Client,string,string,unknown]>){const result=await client.call(path,method,data);assert.equal(result.status,404,`${method} ${path}`);assert.equal(result.data.code,'NOT_FOUND');}
+      assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM reports')).rows[0]?.n,0);assert.equal((await guest.call(`/store/apps/${external.id}`)).status,200);
     });
     let lookupSecret='';
     await t.test('탈퇴·외부 삭제 처리·조회 전용 자격·새 계정 격리',async()=>{
       const ownerReceipt=await alice.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});
-      const ownerWithdrawal=await alice.ok<{status:string}>('/me/withdrawal','POST',{confirmed:true,receiptId:ownerReceipt.receiptId});assert.equal(ownerWithdrawal.status,'owner_closure_required');
       externalSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:external.id});
       assert.equal((await bob.call('/me/withdrawal','POST',{confirmed:true,receiptId:ownerReceipt.receiptId})).status,409);
       const receipt=await bob.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});lookupSecret=receipt.lookupSecret;
@@ -723,7 +727,9 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       await alice.ok(`/developer/apps/${extra.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${extra.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
       await alice.ok(`/developer/apps/${external.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${external.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
       await alice.ok(`/developer/apps/${memo.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${memo.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
-      const receipt=await alice.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});const result=await alice.ok<{status:string;lookupSecret?:string}>('/me/withdrawal','POST',{confirmed:true,receiptId:receipt.receiptId});assert.equal(result.status,'withdrawn');assert.equal(result.lookupSecret,undefined);
+      const receipt=await alice.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});const result=await alice.ok<{status:string;lookupSecret?:string;deletedGames:number}>('/me/withdrawal','POST',{confirmed:true,receiptId:receipt.receiptId});assert.equal(result.status,'withdrawn');assert.equal(result.lookupSecret,undefined);
+      // DEC-0272 2: games closed under the old rule are deleted with the withdrawal as well.
+      assert.ok(result.deletedGames>0);assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM apps WHERE owner_id=$1 AND deleted_at IS NULL',[aliceUser.id])).rows[0]?.n,0);
       const deletionIds=(await db.pool.query<{app_user_id:string}>('SELECT d.app_user_id FROM deletion_requests d JOIN withdrawals w ON w.id=d.withdrawal_id WHERE w.user_id=$1 AND d.app_id=$2',[aliceUser.id,external.id])).rows.map(r=>r.app_user_id).sort();assert.deepEqual(deletionIds,[externalLiveUserId,externalPreviewUserId].sort());
     });
     await t.test('만료된 삭제 조회 자격·소진된 worker lease 처리',async()=>{

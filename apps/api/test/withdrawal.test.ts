@@ -1,0 +1,155 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readFile,mkdtemp,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import pg from 'pg';
+import { createZip } from '@zm/cli';
+import { GAME_BUNDLE_LIMITS,type AppSessionView,type UserView,type WithdrawalPreview } from '@zm/platform-contracts';
+import { Database } from '../src/db.js';
+import { workOnce } from '../src/worker.js';
+import { secret } from '../src/common.js';
+import type { Config } from '../src/config.js';
+
+interface Result {status:number;data:Record<string,unknown>;}
+class Client {
+  cookie='';csrf='';
+  constructor(readonly base:string){}
+  async call(path:string,method='GET',body?:unknown):Promise<Result>{
+    const response=await fetch(this.base+path,{method,headers:{...(this.cookie?{cookie:this.cookie}:{}),...(this.csrf?{'x-csrf-token':this.csrf}:{}),...(body!==undefined?{'content-type':Buffer.isBuffer(body)?'application/zip':'application/json'}:{})},body:body===undefined?undefined:Buffer.isBuffer(body)?new Uint8Array(body):JSON.stringify(body),redirect:'manual'});
+    for(const cookie of response.headers.getSetCookie())if(cookie.startsWith('zm_session='))this.cookie=cookie.split(';')[0]!;
+    const data:unknown=await response.json().catch(()=>({}));return {status:response.status,data:data as Record<string,unknown>};
+  }
+  async ok<T=Record<string,unknown>>(path:string,method='GET',body?:unknown):Promise<T>{const result=await this.call(path,method,body);assert.equal(result.status,200,`${method} ${path}: ${JSON.stringify(result.data)}`);return result.data as T;}
+  async login(subject:'owner'|'alice'|'bob'):Promise<UserView>{await this.ok('/test/login','POST',{subject,provider:'google',ageConfirmed:true});const user=await this.ok<UserView>('/me');this.csrf=user.csrf;return user;}
+}
+interface Status {platformStatus:string;games:{deleted:number;fileCleanup:string};external:unknown[]}
+
+test('탈퇴하면 그 회원의 게임을 모두 바로 삭제한다 (DEC-0272, 모의 로그인, 별도 DB)',{timeout:180000},async t=>{
+  const local:Record<string,string>=JSON.parse(await readFile(new URL('../../../.trial/config.json',import.meta.url),'utf8'));
+  const admin=new pg.Pool({connectionString:local.DATABASE_URL});
+  const name=`zmwdtest_${randomBytes(6).toString('hex')}`;
+  await admin.query(`CREATE DATABASE ${name}`);
+  const url=new URL(local.DATABASE_URL!);url.pathname='/'+name;
+  const files=await mkdtemp(join(tmpdir(),'zm-os-withdrawal-'));
+  const cfg:Config={databaseUrl:url.toString(),files,port:14430,assetPort:14431,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14431',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:GAME_BUNDLE_LIMITS};
+  const db=new Database(cfg.databaseUrl);await db.migrate();
+  const child=spawn(process.execPath,['--import','tsx','src/main.ts'],{cwd:new URL('..',import.meta.url),env:{...process.env,ZM_MODE:'local-test',ZM_TEST_AUTH:'1',DATABASE_URL:cfg.databaseUrl,ZM_FILES:files,PORT:String(cfg.port),ASSET_PORT:String(cfg.assetPort),WEB_ORIGIN:cfg.webOrigin,ASSET_ORIGIN:cfg.assetOrigin,ZM_ASSET_SECRET:cfg.assetSecret,GOOGLE_CLIENT_ID:'test-only-'+secret(),GOOGLE_CLIENT_SECRET:secret(),GITHUB_CLIENT_ID:'test-only-'+secret(),GITHUB_CLIENT_SECRET:secret()},stdio:['ignore','pipe','pipe'],windowsHide:true});
+  let logs='';child.stdout.on('data',b=>{logs+=String(b);});child.stderr.on('data',b=>{logs+=String(b);});
+  const base=`http://127.0.0.1:${cfg.port}/v1`,guest=new Client(base),owner=new Client(base),alice=new Client(base),bob=new Client(base);
+  try{
+    let ready=false;for(let n=0;n<60;n++){try{if((await guest.call('/health')).status===200){ready=true;break;}}catch{/* The owned HTTP process is still starting. */}await new Promise(r=>setTimeout(r,200));}assert.ok(ready,logs);
+    await owner.login('owner');const aliceUser=await alice.login('alice');await bob.login('bob');
+    const revision=async(id:string):Promise<number>=>(await db.pool.query<{revision:number}>('SELECT revision FROM apps WHERE id=$1',[id])).rows[0]!.revision;
+    const input=(gameName:string):Record<string,unknown>=>({name:gameName,description:'탈퇴 시험',permissions:['local-storage'],apiOrigins:[],privacyNotice:'시험 범위 내에 저장합니다.',rightsConfirmed:true,noPaymentsOrAdsConfirmed:true});
+    const zip=():Promise<Buffer>=>createZip([{path:'index.html',data:Buffer.from('<!doctype html><title>탈퇴 시험</title>')}]);
+    async function game(client:Client,gameName:string,publish:boolean,creatorName?:string):Promise<{id:string;version:string}>{
+      const app=await client.ok<{id:string}>('/developer/apps','POST',{name:gameName,...(creatorName?{creatorName}:{})});
+      const ticket=await client.ok<{uploadId:string}>(`/developer/apps/${app.id}/version-uploads`,'POST',input(gameName));
+      const version=await client.ok<{id:string}>(`/developer/apps/${app.id}/version-uploads/${ticket.uploadId}`,'PUT',await zip());
+      while(await workOnce(db,cfg)){/* Run the bundle check. */}
+      if(publish)await client.ok(`/developer/apps/${app.id}/releases`,'POST',{versionId:version.id,revision:await revision(app.id)});
+      return {id:app.id,version:version.id};
+    }
+    async function consent(client:Client,id:string):Promise<void>{const info=await client.ok<{fingerprint:string}>(`/apps/${id}/consent`);await client.ok(`/me/app-consents/${id}`,'PUT',{fingerprint:info.fingerprint});}
+    async function withdraw(client:Client,body:Record<string,unknown>={}):Promise<{result:Result;lookupSecret:string}>{
+      const receipt=await client.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});
+      return {result:await client.call('/me/withdrawal','POST',{confirmed:true,receiptId:receipt.receiptId,...body}),lookupSecret:receipt.lookupSecret};
+    }
+    const status=(lookupSecret:string):Promise<Status>=>fetch(base+'/withdrawal-status',{headers:{Authorization:`Bearer ${lookupSecret}`}}).then(async response=>{assert.equal(response.status,200);return await response.json() as Status;});
+
+    // Alice: a public game someone is playing, an unpublished one and an operator-stopped one.
+    const played=await game(alice,'탈퇴 공개 게임',true,'앨리스'),hidden=await game(alice,'탈퇴 비공개 게임',false),stopped=await game(alice,'탈퇴 중지 게임',true);
+    const extra=await alice.ok<{uploadId:string}>(`/developer/apps/${played.id}/version-uploads`,'POST',input('탈퇴 공개 게임'));
+    await alice.ok(`/developer/apps/${played.id}/version-uploads/${extra.uploadId}`,'PUT',await zip());while(await workOnce(db,cfg)){/* Second version of the public game. */}
+    await owner.ok(`/operator/apps/${stopped.id}/availability`,'PUT',{status:'stopped',reason:'탈퇴 전 중지',revision:await revision(stopped.id)});
+    await consent(bob,played.id);const running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:played.id});
+    assert.equal((await fetch(running.documentUrl)).status,200);
+    const ids=[played.id,hidden.id,stopped.id];
+
+    await t.test('확인 화면의 삭제될 게임 수는 공개 상태와 관계없이 모든 게임 (DEC-0272 4)',async()=>{
+      assert.equal((await guest.call('/me/withdrawal')).status,401);
+      assert.deepEqual(await alice.ok<WithdrawalPreview>('/me/withdrawal'),{gamesToDelete:3});
+      assert.deepEqual(await bob.ok<WithdrawalPreview>('/me/withdrawal'),{gamesToDelete:0});
+    });
+    await t.test('본 수와 다르면 탈퇴하지 않고, 도중 실패하면 탈퇴도 삭제도 남지 않음',async()=>{
+      const changed=await withdraw(alice,{gamesToDelete:2});assert.equal(changed.result.status,409);assert.equal(changed.result.data.code,'WITHDRAWAL_GAMES_CHANGED');
+      // A failure after some games were deleted rolls back the whole withdrawal.
+      await db.pool.query("CREATE FUNCTION zm_fail_withdrawal() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF (SELECT count(*) FROM withdrawal_games)>=1 THEN RAISE EXCEPTION 'injected'; END IF; RETURN NEW; END$$");
+      await db.pool.query('CREATE TRIGGER zm_fail_withdrawal BEFORE INSERT ON withdrawal_games FOR EACH ROW EXECUTE FUNCTION zm_fail_withdrawal()');
+      try{assert.equal((await withdraw(alice,{gamesToDelete:3})).result.status,500);}
+      finally{await db.pool.query('DROP TRIGGER zm_fail_withdrawal ON withdrawal_games');await db.pool.query('DROP FUNCTION zm_fail_withdrawal()');}
+      assert.equal((await alice.ok<UserView>('/me')).status,'active');
+      assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM apps WHERE owner_id=$1 AND deleted_at IS NULL',[aliceUser.id])).rows[0]?.n,3);
+      assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM game_file_cleanups')).rows[0]?.n,0);
+      assert.equal((await guest.call(`/games/${played.id}`)).status,200);await bob.ok(`/app-sessions/${running.id}`);
+    });
+    let lookupSecret='';
+    await t.test('재인증·확인 후 바로 탈퇴하고 게임 3개를 모두 삭제·플레이 중인 화면 닫힘·파일 정리 시작 (DEC-0272 1-3)',async()=>{
+      // Re-authentication is required first.
+      await db.pool.query("UPDATE web_sessions SET reauth_at=now()-interval '1 hour' WHERE user_id=$1",[aliceUser.id]);
+      assert.equal((await alice.call('/me/withdrawal/prepare','POST',{})).status,403);
+      await alice.ok('/test/reauth','POST',{provider:'google'});
+      const done=await withdraw(alice,{gamesToDelete:3});lookupSecret=done.lookupSecret;
+      assert.equal(done.result.status,200,JSON.stringify(done.result.data));assert.deepEqual(done.result.data,{status:'withdrawn',deletedGames:3});
+      assert.equal((await alice.call('/me')).status,401);
+      for(const id of ids){
+        assert.deepEqual((await guest.call(`/games/${id}`)).data,{code:'GAME_UNAVAILABLE',message:'이용할 수 없는 게임입니다.'});
+        assert.equal((await guest.call(`/store/apps/${id}`)).status,404);
+      }
+      assert.deepEqual(await guest.ok<unknown[]>('/games'),[]);
+      assert.equal((await bob.call(`/app-sessions/${running.id}`)).status,403);assert.equal((await fetch(running.documentUrl)).status,403);
+      assert.notEqual((await bob.call('/app-sessions','POST',{appId:played.id})).status,200);
+      const versions=(await db.pool.query<{n:number}>('SELECT count(*)::int AS n FROM versions WHERE app_id=ANY($1)',[ids])).rows[0]!.n;assert.equal(versions,4);
+      assert.deepEqual((await db.pool.query<{status:string}>('SELECT status FROM game_file_cleanups WHERE app_id=ANY($1)',[ids])).rows.map(row=>row.status),Array(4).fill('queued'));
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action='app.deleted' AND target_id=ANY($1::text[]) AND actor_id=$2",[ids,aliceUser.id])).rows[0]?.n,3);
+      // The operator stop record stays (DEC-0258 7).
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action='app.availability' AND target_id=$1",[stopped.id])).rows[0]?.n,1);
+    });
+    await t.test('게임 파일 정리는 탈퇴와 따로 표시: 정리 중이면 완료로 보이지 않음 (DEC-0272 6)',async()=>{
+      const before=await status(lookupSecret);assert.equal(before.platformStatus,'queued');assert.deepEqual(before.games,{deleted:3,fileCleanup:'in_progress'});
+      // The account cleanup can finish while one game file cleanup still waits.
+      await db.pool.query("UPDATE game_file_cleanups SET next_attempt_at=now()+interval '1 hour' WHERE version_id=$1",[played.version]);
+      while(await workOnce(db,cfg)){/* Account cleanup and the due file cleanups. */}
+      const partial=await status(lookupSecret);assert.equal(partial.platformStatus,'completed');assert.equal(partial.games.fileCleanup,'in_progress');
+      await db.pool.query('UPDATE game_file_cleanups SET next_attempt_at=now() WHERE version_id=$1',[played.version]);
+      while(await workOnce(db,cfg)){/* The last file cleanup. */}
+      assert.deepEqual((await status(lookupSecret)).games,{deleted:3,fileCleanup:'completed'});
+    });
+    await t.test('같은 로그인 수단으로 다시 가입하면 새 계정이고 이전 게임은 돌아오지 않음 (DEC-0272 5)',async()=>{
+      const next=await alice.login('alice');assert.notEqual(next.id,aliceUser.id);assert.equal(next.status,'active');assert.equal(next.creatorName,null);
+      assert.deepEqual(await alice.ok<unknown[]>('/developer/apps'),[]);assert.deepEqual(await alice.ok<WithdrawalPreview>('/me/withdrawal'),{gamesToDelete:0});
+      for(const id of ids){assert.equal((await alice.call(`/developer/apps/${id}`,'DELETE',{confirmed:true,revision:await revision(id)})).status,404);assert.equal((await guest.call(`/games/${id}`)).status,404);}
+      // A member with no games withdraws without a count and is shown none to clean up.
+      const empty=await withdraw(alice);assert.deepEqual(empty.result.data,{status:'withdrawn',deletedGames:0});
+      assert.deepEqual((await status(empty.lookupSecret)).games,{deleted:0,fileCleanup:'no_games'});
+    });
+    await t.test('정지된 회원도 제한된 경로로 탈퇴하고 게임이 삭제됨·탈퇴는 정지 해제가 아님 (DEC-0272 7)',async()=>{
+      const bobUser=await bob.ok<UserView>('/me');const own=await game(bob,'정지 회원 게임',true,'밥');
+      assert.equal((await guest.call(`/games/${own.id}`)).status,200);
+      await owner.ok(`/operator/users/${bobUser.id}/availability`,'PUT',{status:'suspended',reason:'탈퇴 시험 정지'});
+      // DEC-0271 4: suspension leaves the game public; only the withdrawal deletes it.
+      assert.equal((await guest.call(`/games/${own.id}`)).status,200);
+      assert.equal((await bob.call('/developer/apps')).status,403);
+      assert.equal((await bob.ok<UserView>('/me')).status,'suspended');
+      assert.deepEqual(await bob.ok<WithdrawalPreview>('/me/withdrawal'),{gamesToDelete:1});
+      await bob.ok('/test/reauth','POST',{provider:'google'});
+      const done=await withdraw(bob,{gamesToDelete:1});assert.deepEqual(done.result.data,{status:'withdrawn',deletedGames:1});
+      assert.equal((await guest.call(`/games/${own.id}`)).status,404);
+      assert.equal((await db.pool.query<{status:string}>('SELECT status FROM users WHERE id=$1',[bobUser.id])).rows[0]!.status,'withdrawn');
+      // The operator cannot bring the withdrawn account back by unsuspending it.
+      assert.equal((await owner.call(`/operator/users/${bobUser.id}/availability`,'PUT',{status:'active',reason:'되살리기'})).status,404);
+      assert.equal((await db.pool.query<{status:string}>('SELECT status FROM users WHERE id=$1',[bobUser.id])).rows[0]!.status,'withdrawn');
+      const action=(await db.pool.query<{detail:{previousStatus:string;deletedGames:number}}>("SELECT detail FROM audit_events WHERE action='user.withdrawn' AND actor_id=$1",[bobUser.id])).rows[0]!.detail;
+      assert.deepEqual(action,{previousStatus:'suspended',deletedGames:1});
+    });
+    await t.test('운영자는 운영자 역할을 정리하기 전에는 탈퇴하지 않음',async()=>{
+      const refused=await withdraw(owner);assert.equal(refused.result.status,409);assert.equal(refused.result.data.code,'OPERATOR_TRANSFER_REQUIRED');
+    });
+  }finally{
+    child.kill('SIGTERM');await new Promise<void>(resolve=>{if(child.exitCode!==null)resolve();else{child.once('exit',()=>resolve());setTimeout(()=>{child.kill('SIGKILL');resolve();},3000).unref();}});
+    await db.close();await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);await admin.end();await rm(files,{recursive:true,force:true});
+  }
+});

@@ -15,6 +15,7 @@ import { audit, one } from "./db.js";
 import { ensure, hash, secret, equal } from "./common.js";
 import { challenge, type Actor } from "./auth.js";
 import type { Config } from "./config.js";
+import { queueDeletedGameFiles } from "./game-files.js";
 
 export interface AppRow {
   id: string;
@@ -233,6 +234,24 @@ export async function endRunGrants(db: PoolClient, appId: string): Promise<numbe
     [appId],
   );
   return sessions.rowCount ?? 0;
+}
+/**
+ * Deletes one game at once, in the caller's transaction (DEC-0258 3-5): every read path treats it as
+ * gone, issued run grants end so open play screens close, and the bundle file cleanup of every
+ * version is queued without waiting. Used by the owner's delete and by withdrawal (DEC-0272 2).
+ */
+export async function deleteGameNow(
+  db: PoolClient,
+  appId: string,
+): Promise<{ revokedSessions: number; versions: number }> {
+  await db.query(
+    "UPDATE apps SET deleted_at=now(),published=false,revision=revision+1 WHERE id=$1",
+    [appId],
+  );
+  const revokedSessions = await endRunGrants(db, appId);
+  await db.query("DELETE FROM version_uploads WHERE app_id=$1", [appId]);
+  const versions = await queueDeletedGameFiles(db, appId);
+  return { revokedSessions, versions };
 }
 interface PublicGameRow {
   id: string;

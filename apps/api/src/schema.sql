@@ -200,3 +200,11 @@ UPDATE apps SET availability='stopped' WHERE availability IN ('normal_suspended'
 ALTER TABLE apps ADD CONSTRAINT apps_availability_check CHECK(availability IN ('allowed','stopped'));
 UPDATE app_sessions SET status='revoked'
  WHERE status='active' AND app_id IN (SELECT id FROM apps WHERE availability='stopped');
+
+-- DEC-0272 (zm-docs): withdrawal deletes every game of the member in the withdrawal transaction. This
+-- records which games that withdrawal deleted, so the status link reports their file cleanup apart
+-- from the account cleanup (DEC-0272 6). Games the member deleted earlier are not listed.
+CREATE TABLE IF NOT EXISTS withdrawal_games (
+ withdrawal_id uuid NOT NULL REFERENCES withdrawals(id), app_id uuid NOT NULL UNIQUE REFERENCES apps(id),
+ PRIMARY KEY(withdrawal_id, app_id)
+);

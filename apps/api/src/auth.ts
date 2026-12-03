@@ -234,7 +234,9 @@ export async function linkIdentity(
 }
 export const testLoginSchema = z
   .object({
-    subject: z.enum(["owner", "alice", "bob"]),
+    // `leaver` is a test member that only the withdrawal web check uses, so withdrawing it never
+    // changes the shared test members other checks sign in as.
+    subject: z.enum(["owner", "alice", "bob", "leaver"]),
     provider: z.enum(["google", "github"]),
     ageConfirmed: z.boolean(),
   })

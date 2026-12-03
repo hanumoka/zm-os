@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { checkCreatorName, type UserView } from "@zm/platform-contracts";
+import { checkCreatorName, type UserView, type WithdrawalPreview } from "@zm/platform-contracts";
 import { api, errorMessage } from "./api";
-import { Field, FormSection, SectionTitle, Status } from "./components";
-import { label, type Report, type RunAction } from "./types";
+import { Field, FormSection, SectionTitle } from "./components";
+import { label, type RunAction } from "./types";
 import { UsedApps } from "./UsedApps";
 import { EmailSignIn, EmailCredentials } from "./EmailAccount";
 interface Props {
@@ -178,14 +178,26 @@ export function Account({
     lookupSecret: string;
   } | null>(null);
   const [receiptSaved, setReceiptSaved] = useState(false);
-  const [reports, setReports] = useState<Report[]>([]);
   const [notice, setNotice] = useState("");
+  // DEC-0272 4: the confirmation shows how many games the withdrawal deletes. Read again after
+  // every action, so a game added or deleted meanwhile changes the count before confirming.
+  const [gamesToDelete, setGamesToDelete] = useState<number | null>(null);
+  const userId = user?.id;
   useEffect(() => {
-    if (user?.status === "active")
-      void api<Report[]>("/me/reports")
-        .then(setReports)
-        .catch((e) => setNotice(errorMessage(e)));
-  }, [user?.id, user?.status]);
+    setGamesToDelete(null);
+    if (!userId) return;
+    let active = true;
+    void api<WithdrawalPreview>("/me/withdrawal")
+      .then((preview) => {
+        if (active) setGamesToDelete(preview.gamesToDelete);
+      })
+      .catch((e) => {
+        if (active) setNotice(errorMessage(e));
+      });
+    return (): void => {
+      active = false;
+    };
+  }, [userId, revision]);
   return (
     <>
       <SectionTitle
@@ -370,31 +382,33 @@ export function Account({
               ))}
           </FormSection>
           <UsedApps user={user} revision={revision} busy={busy} run={run} />
-          <FormSection title="내 신고">
-            <p>신고 내용은 공개되지 않습니다.</p>
-            {reports.length ? (
-              <ul className="record-list">
-                {reports.map((report) => (
-                  <li key={report.id}>
-                    <Status value={report.status} />
-                    <p>{report.reason}</p>
-                    {report.resolution && <p>처리 안내: {report.resolution}</p>}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">접수한 신고가 없습니다.</p>
-            )}
-          </FormSection>
           <FormSection title="계정 탈퇴">
             <p>
               최근 로그인 수단으로 재인증한 뒤 탈퇴합니다. 탈퇴 즉시 이용이
-              종료되며 계정을 복구할 수 없습니다. 앱을 소유한 경우 운영자와 앱
-              종료를 먼저 처리해야 합니다.
+              종료되며 계정을 복구할 수 없습니다.
             </p>
+            <div className="withdrawal-games">
+              {gamesToDelete === null ? (
+                <p>함께 삭제될 게임을 확인하고 있습니다.</p>
+              ) : gamesToDelete > 0 ? (
+                <>
+                  <p>
+                    <strong>게임 {gamesToDelete}개도 함께 삭제됩니다.</strong>
+                  </p>
+                  <p>
+                    공개 중이거나 공개를 중단했거나 운영자가 중지한 게임도 모두
+                    삭제되며, 플레이 중인 화면은 닫힙니다. 삭제한 게임은 복구할
+                    수 없고, 다시 가입해도 돌아오지 않습니다.
+                  </p>
+                </>
+              ) : (
+                <p>올린 게임이 없어 함께 삭제될 게임은 없습니다.</p>
+              )}
+            </div>
             <p>
-              외부 앱 서버의 데이터는 개발자가 삭제합니다. 탈퇴 후 응답을 받지
-              못하더라도 처리 상태를 확인할 수 있도록 조회 링크부터 보관하세요.
+              게임 파일 정리와 외부 앱 서버의 데이터 삭제는 탈퇴 뒤 따로
+              진행됩니다. 탈퇴 후 응답을 받지 못하더라도 처리 상태를 확인할 수
+              있도록 조회 링크부터 보관하세요.
             </p>
             {!withdrawReceipt ? (
               <button
@@ -462,7 +476,8 @@ export function Account({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!withdrawReceipt || !receiptSaved) return;
+                if (!withdrawReceipt || !receiptSaved || gamesToDelete === null)
+                  return;
                 void run(async () => {
                   const result = await api<{ status: string }>(
                     "/me/withdrawal",
@@ -470,20 +485,12 @@ export function Account({
                     {
                       confirmed: withdrawConfirmed,
                       receiptId: withdrawReceipt.receiptId,
+                      gamesToDelete,
                     },
                   );
                   if (result.status === "withdrawn")
                     onWithdraw(withdrawReceipt.lookupSecret);
-                  else
-                    setNotice(
-                      [
-                        "pending",
-                        "closure_required",
-                        "owner_closure_required",
-                      ].includes(result.status)
-                        ? "소유 앱의 종료 확인이 필요합니다. 개발자 공간에서 앱 종료를 요청해 주세요."
-                        : `탈퇴 처리: ${label(result.status)}`,
-                    );
+                  else setNotice(`탈퇴 처리: ${label(result.status)}`);
                 });
               }}
             >
@@ -503,7 +510,8 @@ export function Account({
                   busy ||
                   !withdrawConfirmed ||
                   !withdrawReceipt ||
-                  !receiptSaved
+                  !receiptSaved ||
+                  gamesToDelete === null
                 }
               >
                 탈퇴 확정
@@ -555,6 +563,9 @@ function explain(value: unknown): React.ReactNode {
     localDevice: "현재 기기",
     otherDevices: "다른 기기",
     backups: "운영 백업",
+    games: "탈퇴로 삭제한 게임",
+    deleted: "게임 수",
+    fileCleanup: "게임 파일 정리",
   };
   const fields = value as Record<string, unknown>;
   const hasAppName =
@@ -670,8 +681,10 @@ export function WithdrawalStatus({
       {data ? (
         <div className="deletion-status">
           <p>
-            플랫폼 처리 완료는 로그인 정보·프로필 정리를 뜻합니다. 감사·외부
-            삭제 요청 이력은 남습니다.
+            플랫폼 처리 완료는 로그인 정보·프로필 정리를 뜻합니다. 탈퇴로
+            삭제한 게임의 파일 정리는 따로 표시하며, 저장소에서 지운 것을
+            확인하기 전에는 완료로 표시하지 않습니다. 감사·외부 삭제 요청 이력은
+            남습니다.
           </p>
           {explain(data)}
         </div>

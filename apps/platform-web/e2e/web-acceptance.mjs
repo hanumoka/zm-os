@@ -487,43 +487,7 @@ try {
   await nav(page, "앱 상세 닫기");
   pass("첫 동의 취소와 실제 브라우저 오프라인에서 새 실행 iframe 미생성");
 
-  await details(page, memo);
-  await page.getByText("앱 신고", { exact: true }).click();
-  const reportReason = `${name} 비공개 신고 시험`;
-  await page
-    .getByRole("textbox", { name: "신고 사유", exact: true })
-    .fill(reportReason);
-  await nav(page, "비공개 신고 접수");
-  await success(page, "신고를 접수했습니다.");
-  await nav(page, "앱 상세 닫기");
-  await reload(operator, "운영 관리");
-  await nav(operator, "신고");
-  const reportRow = operator
-    .locator(".record-list > li")
-    .filter({ hasText: reportReason });
-  await reportRow
-    .getByRole("textbox", { name: "처리 사유", exact: true })
-    .fill("신고 내용을 확인했습니다.");
-  await reportRow
-    .getByRole("button", { name: "신고 처리 기록", exact: true })
-    .click();
-  await success(operator, "신고 처리 결과를 기록했습니다.");
-  await nav(page, "내 계정");
-  await page
-    .getByText("처리 안내: 신고 내용을 확인했습니다.", { exact: true })
-    .waitFor();
-  assert.equal(
-    (
-      await request(visitor, `/store/apps?q=${encodeURIComponent(memo.name)}`)
-    )[0].id,
-    memo.id,
-  );
-  await details(visitor, memo);
-  assert.equal(
-    await visitor.getByText(reportReason, { exact: true }).count(),
-    0,
-  );
-  pass("비공개 신고 접수·운영자 처리·본인 상태 조회, Store 비공개 유지");
+  // DEC-0256: game reports were removed from the first release, so this flow no longer reports.
 
   let frame = await launch(page, memo);
   await frame

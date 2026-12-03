@@ -34,14 +34,6 @@ export interface AppVersion {
   noPaymentsAdsConfirmedBy?: string | null;
   publishedWithoutReviewAt?: string | null;
 }
-export interface Report {
-  id: string;
-  appId: string;
-  userId?: string;
-  reason: string;
-  status: string;
-  resolution?: string;
-}
 export interface DeletionRequest {
   id: string;
   appId: string;
@@ -87,6 +79,8 @@ export const labels: Record<string, string> = {
   not_verified: "미확인",
   not_applicable_in_trial: "이 로컬 시험에는 운영 백업 없음",
   not_requested: "탈퇴가 아직 접수되지 않음",
+  in_progress: "정리 진행 중",
+  no_games: "삭제한 게임 없음",
 };
 export function label(value: string): string {
   return labels[value] ?? value;
