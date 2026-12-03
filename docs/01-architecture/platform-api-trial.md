@@ -101,3 +101,25 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 이용 앱 이력에는 앱 ID·이름·철회 시각·실행 가능 여부와 일반적인 불가 사유만 반환한다. 미공개 버전 내용·신청 연락처·다른 사용자의 이력을 반환하지 않는다. 계정 화면에서 목록에 없는 앱의 동의 철회와 현재 기기 로컬 삭제를 계속 제공한다. 개발자 재승인 시 현재 취소 사유를 비우지만 감사 이력과 앱 중지 상태는 유지한다.
 
 탈퇴 조회의 `appName`은 해당 요청의 앱별 사용자 식별자로 실제 실행한 버전 중 생성 시각이 최신인 판의 매니페스트 이름이다. 마지막 실행 시각 기준은 아니며 앱 등록 작업명이나 이용하지 않은 새 초안 이름을 반환하지 않는다. 이름이 없으면 null이고 화면은 appId를 표시한다. 개발자 처리 메모·연락처·appUserId는 이 조회 자격에 제공하지 않는다. 외부 완료 상태는 개발자의 보고이며 플랫폼의 실제 삭제 확인과 구분한다.
+
+## 게임 실행 영역의 연결 제한
+
+2026-12-03 추가(zm-docs DEC-0266, DEC-0274 8단계). 게임 문서는 자산 origin(`ASSET_ORIGIN`)에서 `sandbox="allow-scripts"` iframe으로 열리며, 자산 서버가 문서마다 다음 CSP를 붙인다(`apps/api/src/assets.ts`).
+
+- `connect-src`는 그 실행의 자기 자산 폴더(`<자산 주소>/apps/<실행>/<버전>/<권한>/`)와 게임이 등록한 외부 서버 주소(`http(s)://` origin만)뿐이다. `ws:`·`wss:`·스킴만 적은 출처·`'self'`·`*`는 넣지 않는다.
+- `webrtc 'block'`을 붙인다. CSP Level 3 지시어이며 Chrome 158은 인식하지 않는다(콘솔 「Unrecognized Content-Security-Policy directive 'webrtc'」). 지원하는 브라우저에서만 WebRTC를 막는다.
+
+Chrome 158(`node scripts/platform-web-check.mjs realtime-block`)에서 확인한 결과는 아래와 같다. 등록한 주소 `http://127.0.0.1:<시험 포트>`와 `https://realtime.example.test`를 둔 게임 안에서 시도했다.
+
+| 시도 | 결과 |
+|---|---|
+| 등록한 주소로 `fetch` | 허용(성공) |
+| 등록하지 않은 주소로 `fetch` | CSP `connect-src` 위반으로 막힘 |
+| `WebSocket` `ws://`·`wss://` 등록한 주소(http·https 등록 모두), 자기 자산 폴더 | CSP `connect-src` 위반으로 막힘. 시험 서버에 업그레이드 요청이 오지 않음. `http(s)` 출처는 `ws(s)`와 맞지 않는다 |
+| `EventSource` 등록한 주소 | 허용(메시지 받음). 일반 HTTP GET 스트림이라 CSP로 따로 막을 수 없다 |
+| `navigator.sendBeacon` 등록한 주소 | 허용(일회성 POST, 일반 요청) |
+| `WebTransport` 등록하지 않은 주소 | CSP `connect-src` 위반으로 막힘 |
+| `WebTransport` 등록한 `https://` 주소 | CSP 위반 없음(시험 서버가 없어 연결은 실패). 같은 스킴이라 CSP로 따로 막을 수 없다 |
+| WebRTC `RTCPeerConnection`(데이터 채널, STUN) | 만들어지고 STUN 서버로 UDP가 나감. CSP `connect-src` 밖이고 `webrtc 'block'`은 Chrome이 무시한다 |
+
+그래서 DEC-0266 4항의 「실시간 연결을 시도하면 실패한다」는 WebSocket에 대해서만 브라우저가 지킨다. WebRTC, 등록한 https 주소로의 WebTransport, EventSource는 지금 브라우저가 강제하는 설정으로 막지 못한다. 게임 코드에 넣는 스크립트는 게임이 지울 수 있으므로 보안 통제로 쓰지 않는다. 게임 등록 화면은 실시간 연결을 쓰는 게임을 받지 않는다고 안내한다.

@@ -1,8 +1,12 @@
 # Current Phase
 
-## 2026-12-03 게임 소개 항목 (zm-docs DEC-0274 7단계, DEC-0268) — ✅ 구현, 🔄 검토 대기
+## 2026-12-03 실시간 연결 막기 확인과 보완 (zm-docs DEC-0274 8단계, DEC-0266) — ✅ 구현, 🔄 검토 대기
 
-작업 브랜치 `feat/game-page-items`(분기 기준 `main@0eef584`)에 구현했으며 main 반영 전이다. 게임마다 대표 이미지 1장·스크린샷(운영 설정 장수, 처음 5장)·조작법을, 버전마다 업데이트 내용을 둔다(zm-docs DEC-0268). 게임 등록과 내 게임에서 적고, 소개는 공개 버전의 업데이트 내용만 보인다. 그림은 파일 서명으로 PNG·JPEG·WebP만 받고, 게임이 공개 대상일 때만 API 경로로 내보낸다(DEC-0254). 게임을 지우면 그림 폴더도 기존 파일 정리 작업이 지운다(DEC-0258). 영상과 외부 화면은 없다. `desktop-icons` 웹 시험의 간헐 실패 원인(준비 전에 움직임)을 고치고 묶음 맨 뒤로 옮겼다. API는 [시험 계약](../01-architecture/platform-api-trial.md)에, 고른 세부·검증·한계는 [2026-12 기록](../11-archive/2026-12.md)에 있다.
+작업 브랜치 `feat/block-realtime-connections`(분기 기준 `main@5f20711`)에 구현했으며 main 반영 전이다. 새 웹 시험 `realtime-block`이 외부 서버 주소를 등록한 게임 안에서 연결을 시도해 Chrome 158에서 확인했다. 등록한 주소로의 일반 요청은 되고, WebSocket(`ws`·`wss`)은 등록한 주소라도 실행 CSP `connect-src`가 막는다. main의 CSP도 이미 막고 있었다. WebRTC·등록한 https 주소로의 WebTransport·EventSource는 브라우저가 강제하는 설정으로 막지 못해 한계로 남겼다. 실행 CSP에 `webrtc 'block'`을 더했지만 Chrome은 무시한다. 게임 등록 화면에 실시간 연결 안내를 보인다(DEC-0266 4). API 시험의 간헐 실패(`DROP DATABASE ... WITH (FORCE)` 때 잡히지 않은 FATAL)는 `Database.close`가 소켓이 닫힐 때까지 기다리지 않아서였고 고쳤다. 결과표는 [시험 계약](../01-architecture/platform-api-trial.md#게임-실행-영역의-연결-제한)에, 고른 세부·검증·한계는 [2026-12 기록](../11-archive/2026-12.md)에 있다.
+
+## 2026-12-03 게임 소개 항목 (zm-docs DEC-0274 7단계, DEC-0268) — ✅ main 반영(PR #8, `main@5f20711`)
+
+작업 브랜치 `feat/game-page-items`(분기 기준 `main@0eef584`)에 구현해 PR #8로 main에 반영했다. 게임마다 대표 이미지 1장·스크린샷(운영 설정 장수, 처음 5장)·조작법을, 버전마다 업데이트 내용을 둔다(zm-docs DEC-0268). 게임 등록과 내 게임에서 적고, 소개는 공개 버전의 업데이트 내용만 보인다. 그림은 파일 서명으로 PNG·JPEG·WebP만 받고, 게임이 공개 대상일 때만 API 경로로 내보낸다(DEC-0254). 게임을 지우면 그림 폴더도 기존 파일 정리 작업이 지운다(DEC-0258). 영상과 외부 화면은 없다. `desktop-icons` 웹 시험의 간헐 실패 원인(준비 전에 움직임)을 고치고 묶음 맨 뒤로 옮겼다. API는 [시험 계약](../01-architecture/platform-api-trial.md)에, 고른 세부·검증·한계는 [2026-12 기록](../11-archive/2026-12.md)에 있다.
 
 ## 2026-12-03 탈퇴할 때 게임 함께 삭제와 게임 신고 제거 (zm-docs DEC-0274 6단계) — ✅ main 반영(PR #7, `main@0eef584`)
 
