@@ -1,8 +1,12 @@
 # Current Phase
 
+## 2026-12-03 게임 커뮤니티 화면 (zm-docs DEC-0274 3단계, DEC-0279) — ✅ 구현, 🔄 검토 대기
+
+작업 브랜치 `feat/community-screens`(분기 기준 `main@7e34ef8`)에 구현했으며 main 반영 전이다. zm-docs DEC-0279대로 `apps/platform-web`에 만들었다. 첫 화면(`/`)은 공개 게임 목록이고, 게임 소개(`/games/:id`)·플레이(`/games/:id/play`)·내 게임(`/my/games`)·게임 등록(`/my/games/new`)·새 버전(`/my/games/:id/versions/new`)·로그인(`/login?next=`)·내 계정(`/account`)을 더했다. 가상 OS 바탕화면은 `/desktop`으로 옮겨 그대로 두었다. 공개 목록·소개 API(`GET /v1/games`, `GET /v1/games/:id`)는 [시험 계약](../01-architecture/platform-api-trial.md)에, 고른 세부·검증·한계는 [2026-12 기록](../11-archive/2026-12.md)에 있다. 1~3단계가 모였으므로 「올리고, 다른 사람이 들어와 해 보는」 흐름을 소유자가 확인할 차례다. 다음은 DEC-0274 4단계(내 게임 관리: 공개 중단·다시 공개·삭제)이며 시작하지 않았다.
+
 ## 2026-12-03 검수 끄기와 소유자 직접 공개 (zm-docs DEC-0274 2단계) — ✅ 구현, 🔄 검토 대기
 
-작업 브랜치 `feat/review-off-owner-publishes`(분기 기준 `main@f70ce33`)에 구현했으며 main 반영 전이다. 정책 정본은 zm-docs DEC-0252(게임 버전 검수는 운영자 설정이고 첫 버전은 꺼짐, 꺼진 동안 소유자가 올릴 때 유료 판매·광고 없음을 직접 확인하고 승인 없이 공개)이고, 금지 내용은 DEC-0237·DEC-0238, 권리 확인은 DEC-0265가 그대로 정한다. API는 [시험 계약](../01-architecture/platform-api-trial.md)에, 선택한 세부와 검증 결과는 [2026-12 기록](../11-archive/2026-12.md)에 있다. 다음은 DEC-0274 3단계(게임 목록·소개·플레이·등록 커뮤니티 화면)이며 시작하지 않았다.
+작업 브랜치 `feat/review-off-owner-publishes`(분기 기준 `main@f70ce33`)에 구현했으며 main 반영 전이다. 정책 정본은 zm-docs DEC-0252(게임 버전 검수는 운영자 설정이고 첫 버전은 꺼짐, 꺼진 동안 소유자가 올릴 때 유료 판매·광고 없음을 직접 확인하고 승인 없이 공개)이고, 금지 내용은 DEC-0237·DEC-0238, 권리 확인은 DEC-0265가 그대로 정한다. API는 [시험 계약](../01-architecture/platform-api-trial.md)에, 선택한 세부와 검증 결과는 [2026-12 기록](../11-archive/2026-12.md)에 있다. 다음 3단계는 위 항목이다.
 
 ## 2026-12-03 게임 올리기 규칙 (zm-docs DEC-0274 1단계) — ✅ main 반영(PR #1, `main@e6c5118`)
 
