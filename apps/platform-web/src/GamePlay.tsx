@@ -98,7 +98,10 @@ export function GamePlay({
       onClose={reason => {
         setSession(null);
         navigate(paths.game(id), true);
-        onClosed(reason === "앱을 종료했습니다." ? "게임을 닫았습니다." : reason);
+        // A revoked run grant (owner deleted the game, operator stop, account change) closes the
+        // play area; the notice says so on the game page (DEC-0258 4).
+        onClosed(reason === "앱을 종료했습니다." ? "게임을 닫았습니다."
+          : reason === "앱 실행 권한이 종료되어 앱을 닫았습니다." ? "이 게임을 더 이상 플레이할 수 없어 닫았습니다." : reason);
       }} />;
   if (consent)
     return (

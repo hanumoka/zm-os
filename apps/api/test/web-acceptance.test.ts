@@ -85,7 +85,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       assert.deepEqual(await alice.ok('/developer/profile'),{status:'none',reason:''});
       assert.equal((await guest.call('/developer/apps','POST',{name:'방문자 등록'})).status,401);
       assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM apps')).rows[0].n,0);
-      const early=await alice.ok<{id:string;ownerId:string}>('/developer/apps','POST',{name:'승인 전 등록'});
+      const early=await alice.ok<{id:string;ownerId:string}>('/developer/apps','POST',{name:'승인 전 등록',creatorName:'앨리스'});
       assert.equal(early.ownerId,aliceUser.id);assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM apps')).rows[0].n,1);
       const pending=await alice.ok<{id:string}>('/developer/applications','POST',{displayName:'웹 시험 개발자',email:'private-contact@example.test',description:'권한·동의 시험'});
       assert.equal((await guest.call('/developer/application')).status,401);
@@ -283,7 +283,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
     await t.test('운영자 자기 앱도 같은 검수 절차·자기 검수 이력·승인만으로 공개하지 않음',async()=>{
       const application=await owner.ok<{id:string}>('/developer/applications','POST',{displayName:'운영자 개발자',email:'operator@example.test',description:'자기 검수 절차 시험'});
       await owner.ok(`/operator/developer-applications/${application.id}/decisions`,'POST',{decision:'approved',reason:'개인 도구 범위'});
-      const own=await owner.ok<{id:string}>('/developer/apps','POST',{name:'운영자 자기 앱'});
+      const own=await owner.ok<{id:string}>('/developer/apps','POST',{name:'운영자 자기 앱',creatorName:'운영자'});
       const sent=await sendVersion(owner,own.id);assert.equal(sent.status,200);const version=sent.data as {id:string};
       assert.equal((await owner.call(`/developer/versions/${version.id}/submit`,'POST',{})).status,409);
       await workOnce(db,cfg);await owner.ok(`/developer/versions/${version.id}/submit`,'POST',{});

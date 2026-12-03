@@ -172,3 +172,21 @@ UPDATE apps a SET published_at=COALESCE((SELECT max(e.created_at) FROM audit_eve
  WHERE e.target_id=a.id::text AND e.action IN ('app.released','app.publication')),now())
  WHERE a.published AND a.published_at IS NULL;
 CREATE INDEX IF NOT EXISTS apps_published_at ON apps(published_at DESC) WHERE published;
+
+-- DEC-0280 (zm-docs): one public creator name per member, asked when the member registers a first
+-- game, changed on the account screen. Not asked at signup; NULL until then.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS creator_name text;
+
+-- DEC-0258 (zm-docs): the owner deletes a game at once. The row stays as a tombstone (operator stop
+-- records, audit and other members' data keep their references); every read path treats it as gone.
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+-- One cleanup per version of a deleted game: its uploaded ZIP and prepared bundle folders. The job
+-- keeps its targets and result, retries on failure and is completed only after the files are gone.
+CREATE TABLE IF NOT EXISTS game_file_cleanups (
+ id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id), version_id uuid NOT NULL UNIQUE REFERENCES versions(id),
+ status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','retry_wait','completed')),
+ attempts integer NOT NULL DEFAULT 0, next_attempt_at timestamptz NOT NULL DEFAULT now(), lease_until timestamptz,
+ targets jsonb NOT NULL, removed jsonb NOT NULL DEFAULT '[]', error text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS game_file_cleanups_due ON game_file_cleanups(next_attempt_at) WHERE status<>'completed';

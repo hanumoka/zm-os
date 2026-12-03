@@ -25,6 +25,8 @@ export interface AppRow {
   revision: number;
   closure: string;
   app_type: AppType;
+  /** Set when the owner deleted the game (DEC-0258); such a game is gone for every request. */
+  deleted_at: Date | null;
 }
 export interface VersionRow {
   id: string;
@@ -116,7 +118,8 @@ export async function requireApp(db: PoolClient, id: string): Promise<AppRow> {
     "SELECT * FROM apps WHERE id=$1 FOR UPDATE",
     [id],
   );
-  ensure(app, 404, "APP_NOT_FOUND");
+  // A deleted game cannot be run, edited, published or stopped again (DEC-0258 7, DEC-0259 6).
+  ensure(app && !app.deleted_at, 404, "APP_NOT_FOUND");
   return app;
 }
 export async function owned(
@@ -167,12 +170,12 @@ export async function store(
   appId?: string,
   appType = "",
 ): Promise<AppView[]> {
-  const available = `(a.published AND a.availability='allowed' AND a.closure<>'closed' AND ${RELEASED_VERSION_SQL})`;
+  const available = `(a.published AND a.availability='allowed' AND a.closure<>'closed' AND a.deleted_at IS NULL AND ${RELEASED_VERSION_SQL})`;
   const rows = (
     await db.query<{ id: string; app_type: AppType; manifest: AppManifest; available: boolean }>(
       `SELECT a.id,a.app_type,v.manifest,${available} AS available
        FROM apps a JOIN versions v ON v.id=a.current_version_id
-       WHERE ($3::uuid IS NOT NULL OR ${available})
+       WHERE a.deleted_at IS NULL AND ($3::uuid IS NOT NULL OR ${available})
        AND ($1='' OR strpos(lower(v.manifest->>'name'),lower($1))>0 OR strpos(lower(v.manifest->>'description'),lower($1))>0)
        AND ($2='' OR v.manifest->>'category'=$2)
        AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM my_apps m WHERE m.app_id=a.id AND m.user_id=$3)
@@ -198,18 +201,23 @@ export async function store(
       : {}),
   }));
 }
-/** A game the public may see: a published, not stopped, not closed member game with a released version. */
-const PUBLIC_GAME_SQL = `(a.app_type='developer' AND a.published AND a.availability='allowed' AND a.closure<>'closed' AND ${RELEASED_VERSION_SQL})`;
+/** A game the public may see: a published, not stopped, not closed, not deleted member game with a released version. */
+const PUBLIC_GAME_SQL = `(a.app_type='developer' AND a.published AND a.availability='allowed' AND a.closure<>'closed' AND a.deleted_at IS NULL AND ${RELEASED_VERSION_SQL})`;
 const GAME_UNAVAILABLE = "이용할 수 없는 게임입니다.";
 interface PublicGameRow {
   id: string;
   manifest: AppManifest;
   published_at: Date | null;
+  creator_name: string | null;
 }
+/** Columns for PublicGameRow; the creator name is read live, so a rename shows everywhere (DEC-0280 3). */
+const PUBLIC_GAME_COLUMNS =
+  "a.id,v.manifest,a.published_at,u.creator_name FROM apps a JOIN versions v ON v.id=a.current_version_id JOIN users u ON u.id=a.owner_id";
 function publicSummary(row: PublicGameRow): PublicGameSummary {
   return {
     id: row.id,
     name: row.manifest.name,
+    creatorName: row.creator_name,
     version: row.manifest.version,
     publishedAt: (row.published_at ?? new Date(0)).toISOString(),
   };
@@ -223,7 +231,7 @@ export async function publicGames(
   q: string,
 ): Promise<PublicGameSummary[]> {
   const rows = await db.query<PublicGameRow>(
-    `SELECT a.id,v.manifest,a.published_at FROM apps a JOIN versions v ON v.id=a.current_version_id
+    `SELECT ${PUBLIC_GAME_COLUMNS}
      WHERE ${PUBLIC_GAME_SQL} AND ($1='' OR strpos(lower(v.manifest->>'name'),lower($1))>0)
      ORDER BY a.published_at DESC NULLS LAST,a.id LIMIT 200`,
     [q.trim().slice(0, 100)],
@@ -242,8 +250,7 @@ export async function publicGame(
   const row = parsed.success
     ? await one<PublicGameRow>(
         db,
-        `SELECT a.id,v.manifest,a.published_at FROM apps a JOIN versions v ON v.id=a.current_version_id
-         WHERE a.id=$1 AND ${PUBLIC_GAME_SQL}`,
+        `SELECT ${PUBLIC_GAME_COLUMNS} WHERE a.id=$1 AND ${PUBLIC_GAME_SQL}`,
         [parsed.data],
       )
     : undefined;
@@ -257,7 +264,7 @@ export async function validSession(
 ): Promise<SessionRow> {
   const session = await one<SessionRow>(
     db,
-    `SELECT s.*,v.manifest FROM app_sessions s JOIN versions v ON v.id=s.version_id JOIN users u ON u.id=s.user_id JOIN apps a ON a.id=s.app_id LEFT JOIN consents c ON c.user_id=s.user_id AND c.app_id=s.app_id JOIN web_sessions w ON w.hash=s.web_hash WHERE s.id=$1 AND s.status='active' AND s.expires_at>now() AND w.expires_at>now() AND NOT w.restricted AND u.status='active' AND a.availability<>'emergency_suspended' AND a.closure<>'closed' AND ((NOT s.is_preview AND c.revoked_at IS NULL AND c.fingerprint=s.fingerprint) OR (s.is_preview AND (u.operator OR a.owner_id=u.id)))`,
+    `SELECT s.*,v.manifest FROM app_sessions s JOIN versions v ON v.id=s.version_id JOIN users u ON u.id=s.user_id JOIN apps a ON a.id=s.app_id LEFT JOIN consents c ON c.user_id=s.user_id AND c.app_id=s.app_id JOIN web_sessions w ON w.hash=s.web_hash WHERE s.id=$1 AND s.status='active' AND s.expires_at>now() AND w.expires_at>now() AND NOT w.restricted AND u.status='active' AND a.availability<>'emergency_suspended' AND a.closure<>'closed' AND a.deleted_at IS NULL AND ((NOT s.is_preview AND c.revoked_at IS NULL AND c.fingerprint=s.fingerprint) OR (s.is_preview AND (u.operator OR a.owner_id=u.id)))`,
     [id],
   );
   ensure(

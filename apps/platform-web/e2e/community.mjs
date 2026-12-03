@@ -1,6 +1,7 @@
-// 게임 커뮤니티 화면 시험 (zm-docs DEC-0279, DEC-0274 3단계). 반드시 platform-web-check의 독립 환경에서 실행한다.
-// 비회원 목록·소개 열람과 플레이 전 로그인, 회원의 두 단계 올리기·먼저 플레이·직접 공개,
-// 다른 회원의 플레이, 이용할 수 없는 게임 주소의 한 줄 안내를 브라우저에서 확인한다.
+// 게임 커뮤니티 화면 시험 (zm-docs DEC-0279, DEC-0274 3·4단계, DEC-0280). 반드시 platform-web-check의 독립 환경에서 실행한다.
+// 비회원 목록·소개 열람과 플레이 전 로그인, 회원의 두 단계 올리기·제작자 이름·먼저 플레이·직접 공개,
+// 다른 회원의 플레이, 제작자 이름 바꾸기, 공개 중단·정보 수정·다시 공개, 플레이 중 삭제,
+// 이용할 수 없는 게임 주소의 한 줄 안내를 브라우저에서 확인한다.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -31,8 +32,9 @@ async function open() {
 const visitor = await open(), owner = await open(), player = await open();
 const tag = randomBytes(3).toString('hex');
 const name = `커뮤니티 시험 게임 ${tag}`, description = `소개 글에만 있는 낱말 설명${tag}`;
+const creator = `시험 제작자 ${tag}`, renamed = `바뀐 제작자 ${tag}`, editedDescription = `공개 중단 중에 고친 소개 ${tag}`;
 const unavailable = '이용할 수 없는 게임입니다.';
-let completed = false, step = 'start', failure = null, gameId = '';
+let completed = false, step = 'start', failure = null, gameId;
 async function api(page, path, method = 'GET', data) {
   const me = method === 'GET' ? null : await (await page.request.get('/v1/me')).json();
   const response = await page.request.fetch('/v1'+path, { method, headers: { Origin: origin, ...(me ? { 'x-csrf-token': me.csrf } : {}) }, ...(data === undefined ? {} : { data }) });
@@ -71,6 +73,8 @@ try {
   await owner.getByRole('heading', { name: '새 게임 올리기' }).waitFor();
   await owner.getByLabel('게임 이름', { exact: true }).fill(name);
   await owner.getByLabel('게임 설명', { exact: true }).fill(description);
+  // DEC-0280 1: the member's first game asks for the public creator name.
+  await owner.getByLabel('제작자 이름').fill(creator);
   await owner.getByRole('checkbox', { name: /유료 판매/ }).check();
   await owner.getByRole('checkbox', { name: /권리/ }).check();
   const zip = async (files) => ({ name: 'game.zip', mimeType: 'application/zip', buffer: await createZip(files) });
@@ -79,6 +83,7 @@ try {
   await owner.getByRole('button', { name: '올리기', exact: true }).click();
   assert.match(await owner.getByRole('alert').innerText(), /index\.html/);
   await owner.getByText('게임은 등록했습니다.', { exact: false }).waitFor();
+  assert.equal(await owner.getByLabel('제작자 이름').count(), 0, '제작자 이름은 한 번만 묻는다');
   // Like engine builds (.pck/.wasm/.data), the game fetches one of its own files; the run CSP allows
   // only this session's asset folder besides declared external origins.
   const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>${name}</title><h1>${name}</h1><p id="fetched">읽는 중</p>`+
@@ -90,7 +95,8 @@ try {
   const mine = (await api(owner, '/developer/apps')).filter(item => item.name === name);
   assert.equal(mine.length, 1, '실패한 올리기를 다시 해도 게임은 하나');
   gameId = mine[0].id;
-  pass('게임 등록 화면에서 두 단계 올리기·index.html 없음 안내·같은 게임에 다시 올리기');
+  assert.equal((await (await owner.request.get('/v1/me')).json()).creatorName, creator);
+  pass('게임 등록 화면에서 처음 한 번 제작자 이름·두 단계 올리기·index.html 없음 안내·같은 게임에 다시 올리기');
 
   step = 'visitor:before-publish';
   await visitor.goto(`${origin}/games/${gameId}`);
@@ -123,6 +129,7 @@ try {
   await visitor.goto(origin);
   await firstCard(visitor).getByText(name, { exact: true }).waitFor();
   assert.match(await firstCard(visitor).innerText(), /무료/);
+  await firstCard(visitor).getByText(creator, { exact: true }).waitFor();
   const search = visitor.getByRole('searchbox', { name: '게임 이름 검색' });
   await search.fill(tag);
   await firstCard(visitor).getByText(name, { exact: true }).waitFor();
@@ -131,7 +138,7 @@ try {
   await search.fill('');
   await firstCard(visitor).getByText(name, { exact: true }).waitFor();
   await visitor.screenshot({ path: join(output, 'list.png'), fullPage: true });
-  pass('방금 공개한 게임이 목록 맨 위·무료 표시·이름으로만 검색');
+  pass('방금 공개한 게임이 목록 맨 위·제작자 이름·무료 표시·이름으로만 검색');
 
   step = 'visitor:page';
   await firstCard(visitor).getByRole('link').click();
@@ -139,6 +146,7 @@ try {
   assert.equal(new URL(visitor.url()).pathname, `/games/${gameId}`);
   await visitor.getByText(description, { exact: true }).waitFor();
   assert.match(await visitor.locator('.game-summary').innerText(), /버전 1 · 무료/);
+  assert.equal(await visitor.locator('.game-creator').innerText(), `제작자 ${creator}`);
   assert.equal(await visitor.getByLabel('공유 주소', { exact: true }).inputValue(), `${origin}/games/${gameId}`);
   assert.equal(await visitor.getByRole('button', { name: /신고/ }).count(), 0, 'DEC-0256: 신고 버튼 없음');
   await visitor.screenshot({ path: join(output, 'game-page.png'), fullPage: true });
@@ -150,7 +158,7 @@ try {
   await visitor.goto(`${origin}/games/${gameId}/play`);
   await visitor.waitForURL(url => url.pathname === '/login');
   assert.equal((await visitor.request.post('/v1/app-sessions', { headers: { Origin: origin }, data: { appId: gameId } })).status(), 401);
-  pass('비회원은 소개·공유 주소를 열고, 플레이를 누르거나 플레이 주소로 오면 로그인으로 이동');
+  pass('비회원은 소개·제작자 이름·공유 주소를 열고, 플레이를 누르거나 플레이 주소로 오면 로그인으로 이동');
 
   step = 'player:play';
   await player.goto(`${origin}/games/${gameId}`);
@@ -170,8 +178,75 @@ try {
   assert.equal(new URL(player.url()).pathname, `/games/${gameId}`);
   pass('다른 회원이 로그인 뒤 소개로 돌아와 첫 실행 동의 후 격리 실행(게임이 자기 파일을 fetch로 읽음)·소개로 복귀');
 
+  step = 'owner:rename';
+  await owner.goto(origin+'/account');
+  const creatorField = owner.getByRole('textbox', { name: /제작자 이름/ });
+  assert.equal(await creatorField.inputValue(), creator);
+  await creatorField.fill(` ${renamed} `);
+  await owner.getByRole('button', { name: '이름 바꾸기', exact: true }).click();
+  await owner.getByText('제작자 이름을 바꿨습니다.', { exact: false }).waitFor();
+  await visitor.goto(origin);
+  await firstCard(visitor).getByText(renamed, { exact: true }).waitFor();
+  assert.equal(await visitor.getByText(creator, { exact: true }).count(), 0);
+  await visitor.goto(`${origin}/games/${gameId}`);
+  assert.equal(await visitor.locator('.game-creator').innerText(), `제작자 ${renamed}`);
+  pass('내 계정에서 제작자 이름을 바꾸면 목록·소개에 새 이름');
+
+  step = 'owner:unpublish';
+  await owner.goto(origin+'/my/games');
+  await card.getByRole('button', { name: '공개 중단', exact: true }).click();
+  await owner.getByText(`「${name}」의 공개를 중단했습니다.`, { exact: false }).waitFor();
+  await card.getByText('공개 중단됨', { exact: true }).waitFor();
+  await visitor.goto(`${origin}/games/${gameId}`);
+  await visitor.getByRole('heading', { name: unavailable }).waitFor();
+  await visitor.goto(origin);
+  await visitor.getByRole('heading', { name: '게임', level: 1 }).waitFor();
+  await visitor.getByRole('list', { name: '공개 게임 목록' }).or(visitor.getByText('아직 공개된 게임이 없습니다.')).first().waitFor();
+  assert.equal(await visitor.getByText(name, { exact: true }).count(), 0);
+  pass('내 게임에서 공개 중단: 목록에서 빠지고 공유 주소는 「이용할 수 없는 게임입니다」');
+
+  step = 'owner:edit-info';
+  await card.getByRole('button', { name: '게임 정보 수정', exact: true }).click();
+  const infoForm = card.locator('form.game-info-form');
+  assert.equal(await infoForm.locator('textarea[name=description]').inputValue(), description);
+  await infoForm.locator('textarea[name=description]').fill(editedDescription);
+  await infoForm.getByRole('button', { name: '저장', exact: true }).click();
+  await owner.getByText('게임 정보를 고쳤습니다.', { exact: false }).waitFor();
+  await visitor.goto(`${origin}/games/${gameId}`);
+  await visitor.getByRole('heading', { name: unavailable }).waitFor();
+  pass('공개 중단 중 게임 정보 수정은 공개되지 않음');
+
+  step = 'owner:republish';
+  await card.getByRole('button', { name: '다시 공개 (버전 1)', exact: true }).click();
+  await owner.getByText(`「${name}」을 다시 공개했습니다.`, { exact: true }).waitFor();
+  await card.getByText('지금 공개 중', { exact: true }).waitFor();
+  await visitor.goto(origin);
+  await firstCard(visitor).getByText(name, { exact: true }).waitFor();
+  await visitor.goto(`${origin}/games/${gameId}`);
+  await visitor.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
+  await visitor.getByText(editedDescription, { exact: true }).waitFor();
+  pass('다시 공개하면 목록 맨 위로 돌아오고 고친 소개가 보임');
+
+  step = 'owner:delete-while-playing';
+  await player.goto(`${origin}/games/${gameId}/play`);
+  await player.frameLocator('iframe').getByRole('heading', { name, exact: true }).waitFor();
+  await card.getByRole('button', { name: '게임 삭제', exact: true }).click();
+  const confirmBox = owner.getByRole('group', { name: `${name} 삭제 확인` });
+  await confirmBox.getByText('되돌릴 수 없습니다.', { exact: false }).first().waitFor();
+  const deleteButton = confirmBox.getByRole('button', { name: '삭제', exact: true });
+  assert.equal(await deleteButton.isDisabled(), true, '확인 전에는 삭제할 수 없다');
+  await confirmBox.getByRole('checkbox').check();
+  await deleteButton.click();
+  await owner.getByText(`「${name}」을 삭제했습니다.`, { exact: true }).waitFor();
+  await card.waitFor({ state: 'detached' });
+  // DEC-0258 4: the open play closes with a notice at its next run-grant check.
+  await player.getByText('이 게임을 더 이상 플레이할 수 없어 닫았습니다.', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await player.locator('iframe').count(), 0);
+  await player.getByRole('heading', { name: unavailable }).waitFor();
+  await player.screenshot({ path: join(output, 'deleted-while-playing.png') });
+  pass('확인 뒤 바로 삭제: 내 게임에서 사라지고 플레이 중인 화면은 안내와 함께 닫힘');
+
   step = 'unavailable';
-  await api(owner, `/developer/apps/${gameId}/publication`, 'PUT', { published: false, revision: (await api(owner, '/developer/apps')).find(item => item.id === gameId).revision });
   for (const path of [`/games/${gameId}`, '/games/00000000-0000-4000-8000-000000000000', '/games/not-a-game']) {
     await visitor.goto(origin+path);
     await visitor.getByRole('heading', { name: unavailable }).waitFor();
@@ -183,7 +258,7 @@ try {
   assert.equal(await visitor.getByText(name, { exact: true }).count(), 0);
   await visitor.goto(`${origin}/games/${gameId}`);
   await visitor.screenshot({ path: join(output, 'unavailable.png') });
-  pass('공개 중단·없는 게임·형식이 틀린 주소는 같은 한 줄 안내와 목록 링크만, 목록에서도 빠짐');
+  pass('삭제한 게임·없는 게임·형식이 틀린 주소는 같은 한 줄 안내와 목록 링크만, 목록에서도 빠짐');
   assert.deepEqual(errors, []);completed = true;
 } catch (error) {
   // Assertion and locator timeout messages carry no secrets; other errors are not printed.

@@ -236,7 +236,7 @@ export async function runRecovery() {
     const owner = new Client(), developer = new Client(); await owner.login('owner'); await developer.login('alice');
     const application = await developer.ok('/developer/applications', 'POST', { displayName: '복구 시험 개발자', email: 'recovery@example.test', description: '격리된 복구 검증 앱' });
     await owner.ok(`/operator/developer-applications/${application.id}/decisions`, 'POST', { decision: 'approved', reason: '로컬 복구 검증' });
-    const app = await developer.ok('/developer/apps', 'POST', { name: '격리된 복구 시험 앱' });
+    const app = await developer.ok('/developer/apps', 'POST', { name: '격리된 복구 시험 앱', creatorName: '시험 제작자' });
     const versions = [];
     for (const version of ['1.0.0', '2.0.0']) {
       const manifest = { schemaVersion: 1, appId: app.id, version, name: '복구 시험', description: '로컬 복구 검증', category: 'tools', entry: 'index.html', permissions: ['local-storage','cloud-storage'], apiOrigins: [], privacyNotice: '시험 기기와 서버에 개인 데이터를 저장합니다.' };

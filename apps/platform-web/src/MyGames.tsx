@@ -2,15 +2,16 @@ import { useEffect, useState } from "react";
 import type { AppSessionView, GameReviewSettingView, UserView } from "@zm/platform-contracts";
 import { api, errorMessage } from "./api";
 import { AppRunner } from "./AppRunner";
-import { Empty, Status } from "./components";
+import { Empty, Field, Status } from "./components";
 import { Link, currentPath, paths } from "./router";
 import type { AppVersion, ManagedApp, RunAction } from "./types";
 import { VersionPreview } from "./VersionPreview";
 const checking = ["pending", "queued", "running"];
 /**
- * The owner's games (zm-docs DEC-0252, S14): each version's state, preview of unpublished versions
- * by the owner only, and direct publication while review is off. Unpublish and delete come in
- * DEC-0274 step 4.
+ * The owner's games (zm-docs DEC-0252, S14, DEC-0274 step 4): each version's state, preview of
+ * unpublished versions by the owner only, direct publication while review is off, unpublish and
+ * publish again (DEC-0257, DEC-0259), game info edit (DEC-0259), immediate delete (DEC-0258) and the
+ * operator's stop reason (DEC-0255).
  */
 export function MyGames({
   user,
@@ -104,7 +105,10 @@ function MyGame({
   const [versions, setVersions] = useState<AppVersion[]>([]);
   const [loadError, setLoadError] = useState("");
   const [tick, setTick] = useState(0);
+  const [panel, setPanel] = useState<"none" | "info" | "delete">("none");
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const stopped = game.availability !== "allowed";
+  const unpublished = !game.published && Boolean(game.currentVersionId);
   useEffect(() => {
     let current = true;
     void api<AppVersion[]>(`/developer/apps/${game.id}/versions`)
@@ -128,7 +132,82 @@ function MyGame({
         {!game.closed && <Link to={paths.newVersion(game.id)} className="button small">새 버전 올리기</Link>}
       </header>
       {stopped && !game.closed && (
-        <p className="notice error">운영자가 이 게임을 중지했습니다. 목록과 소개에 나오지 않고 플레이할 수 없습니다. 중지는 운영자만 풀 수 있습니다.</p>
+        <div className="notice error stop-notice">
+          <p><strong>운영자가 이 게임을 중지했습니다.</strong> 목록과 소개에 나오지 않고 플레이할 수 없습니다. 중지는 운영자만 풀 수 있습니다.</p>
+          {game.stopReason && <p>중지 사유: <span className="preserve-lines">{game.stopReason}</span></p>}
+          <p>중지된 동안에도 게임 정보를 고치고 새 버전을 올릴 수 있지만, 중지가 풀리기 전에는 공개되지 않습니다.</p>
+        </div>
+      )}
+      {unpublished && !game.closed && (
+        <p className="notice">공개를 중단한 게임입니다. 목록에서 빠져 있고 공유 주소에는 「이용할 수 없는 게임입니다」만 보입니다.
+          게임과 버전, 플레이한 사람의 저장 데이터는 그대로 있습니다.</p>
+      )}
+      {!game.closed && (
+        <div className="actions game-actions">
+          {game.published && (
+            <button type="button" disabled={busy} onClick={() => {
+              void run(() => api(`/developer/apps/${game.id}/publication`, "PUT", { published: false, revision: game.revision }),
+                `「${game.name}」의 공개를 중단했습니다. 새로 플레이할 수 없고, 이미 하던 판은 끝날 때까지 둡니다.`);
+            }}>공개 중단</button>
+          )}
+          {unpublished && (
+            <button type="button" className="primary" disabled={busy || stopped} onClick={() => {
+              void run(() => api(`/developer/apps/${game.id}/publication`, "PUT", { published: true, revision: game.revision }),
+                `「${game.name}」을 다시 공개했습니다.`);
+            }}>다시 공개 (버전 {versions.find(version => version.id === game.currentVersionId)?.manifest?.version ?? "?"})</button>
+          )}
+          <button type="button" aria-expanded={panel === "info"} disabled={busy}
+            onClick={() => setPanel(panel === "info" ? "none" : "info")}>게임 정보 수정</button>
+          <button type="button" className="danger" aria-expanded={panel === "delete"} disabled={busy}
+            onClick={() => { setDeleteConfirmed(false); setPanel(panel === "delete" ? "none" : "delete"); }}>게임 삭제</button>
+        </div>
+      )}
+      {panel === "info" && !game.closed && (
+        <form className="game-info-form" aria-label={`${game.name} 정보 수정`} onSubmit={e => {
+          e.preventDefault();
+          const values = new FormData(e.currentTarget);
+          void run(async () => {
+            await api(`/developer/apps/${game.id}/info`, "PUT", {
+              name: String(values.get("name") ?? "").trim(),
+              description: String(values.get("description") ?? "").trim(),
+              revision: game.revision,
+            });
+            setPanel("none");
+          }, "게임 정보를 고쳤습니다. 모든 버전에 같은 이름과 설명이 보입니다.");
+        }}>
+          <Field label="게임 이름"><input name="name" required maxLength={60} defaultValue={game.name} /></Field>
+          <Field label="게임 설명">
+            <textarea key={versions.length} name="description" required maxLength={2000} rows={4}
+              defaultValue={(versions.find(version => version.id === game.currentVersionId) ?? versions[0])?.manifest?.description ?? ""} />
+          </Field>
+          {(stopped || !game.published) && <p className="muted">지금은 공개되어 있지 않아, 고친 정보는 공개할 때 보입니다.</p>}
+          <div className="actions">
+            <button type="submit" className="primary" disabled={busy}>저장</button>
+            <button type="button" onClick={() => setPanel("none")}>취소</button>
+          </div>
+        </form>
+      )}
+      {panel === "delete" && !game.closed && (
+        <section className="delete-confirm" role="group" aria-label={`${game.name} 삭제 확인`}>
+          <p><strong>「{game.name}」을 바로 삭제합니다. 되돌릴 수 없습니다.</strong></p>
+          <ul>
+            <li>게임 목록에서 바로 빠지고, 소개와 공유 주소에는 「이용할 수 없는 게임입니다」만 보입니다.</li>
+            <li>지금 플레이 중인 사람의 게임도 안내와 함께 닫히고, 새로 플레이할 수 없습니다.</li>
+            <li>모든 버전의 게임 파일을 바로 지우기 시작합니다. 대기 기간과 복구 기능은 없습니다.</li>
+            <li>다른 게임과 내 계정, 다른 사람의 글·댓글은 지우지 않습니다.</li>
+          </ul>
+          <label className="check">
+            <input type="checkbox" checked={deleteConfirmed} onChange={e => setDeleteConfirmed(e.target.checked)} />
+            되돌릴 수 없다는 것을 확인했습니다.
+          </label>
+          <div className="actions">
+            <button type="button" className="danger" disabled={busy || !deleteConfirmed} onClick={() => {
+              void run(() => api(`/developer/apps/${game.id}`, "DELETE", { confirmed: true, revision: game.revision }),
+                `「${game.name}」을 삭제했습니다.`);
+            }}>삭제</button>
+            <button type="button" onClick={() => setPanel("none")}>취소</button>
+          </div>
+        </section>
       )}
       {loadError && <p role="alert" className="error-text">{loadError}</p>}
       {versions.length === 0 ? (

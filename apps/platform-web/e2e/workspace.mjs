@@ -76,7 +76,7 @@ try{
 
   step='publish';
   if(!owner.me.developer){const application=await owner.request('/developer/applications','POST',{displayName:'작업공간 시험',email:'workspace@example.test',description:'창 복원 검증'});await owner.request('/operator/developer-applications/'+application.id+'/decisions','POST',{decision:'approved',reason:'독립 시험'});}
-  const app=await owner.request('/developer/apps','POST',{name:'작업공간 메모'});
+  const app=await owner.request('/developer/apps','POST',{name:'작업공간 메모',creatorName:'시험 제작자'});
   const dist=await buildProject(join(root,'examples/local-notes')),files=await collectDirectory(dist);
   const manifest=JSON.parse(await readFile(join(dist,'manifest.json'),'utf8'));manifest.appId=app.id;manifest.name='작업공간 메모';
   files.find(f=>f.path==='manifest.json').data=Buffer.from(JSON.stringify(manifest));

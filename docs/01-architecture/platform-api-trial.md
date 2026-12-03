@@ -26,8 +26,8 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | POST /me/email/password | `{password,newPassword}` → `{ok:true}`. 모든 기존 세션 철회 |
 | GET /store/apps?q=&category=&appType= | AppView[]. appType은 default/developer, 카테고리와 교집합 |
 | GET /store/apps/:id | AppView |
-| GET /games?q= | 로그인 없이 `PublicGameSummary[]`(`id,name,version,publishedAt`). 공개 중인 회원 게임만, 게임 이름으로만 검색, 최근 공개순(zm-docs DEC-0234·DEC-0269) |
-| GET /games/:id | 로그인 없이 `PublicGameView`(요약 + `description`). 없는·공개 전·공개 중단·운영자 중지·종료·형식이 틀린 ID는 모두 404 `GAME_UNAVAILABLE` 「이용할 수 없는 게임입니다.」만 준다(DEC-0254) |
+| GET /games?q= | 로그인 없이 `PublicGameSummary[]`(`id,name,creatorName,version,publishedAt`). `creatorName`은 소유자의 현재 제작자 이름이다(zm-docs DEC-0280). 공개 중인 회원 게임만, 게임 이름으로만 검색, 최근 공개순(zm-docs DEC-0234·DEC-0269) |
+| GET /games/:id | 로그인 없이 `PublicGameView`(요약 + `description`). 없는·공개 전·공개 중단·운영자 중지·종료·삭제·형식이 틀린 ID는 모두 404 `GAME_UNAVAILABLE` 「이용할 수 없는 게임입니다.」만 준다(DEC-0254) |
 | GET /me/apps?q=&category=&appType= | AppView[]. 명시적 추가 + 숨기지 않은 기본앱 |
 | PUT /operator/apps/:id/app-type | 운영자만 {appType,reason,revision} → {ok:true}. 소유권·데이터 유지 |
 | PUT 또는 DELETE /me/apps/:id | `{}` → `{ok:true}`. 기본앱은 다시 표시/숨김, 개발자 앱은 추가/제거. 데이터·동의 유지 |
@@ -45,8 +45,12 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | GET /operator/developer-applications | 신청 객체[] |
 | POST /operator/developer-applications/:id/decisions | `{decision:'approved'|'changes_requested'|'rejected',reason}` |
 | POST /operator/developers/:userId/revoke | `{reason}` |
-| GET /developer/apps | 본인 앱 객체[] |
-| POST /developer/apps | `{name}` → `{id,...}` |
+| GET /me | 사용자 객체. `creatorName`(없으면 null)을 포함한다 |
+| PUT /me/creator-name | `{creatorName}` → `{creatorName}`. 앞뒤 공백을 지우고 빈 값·40자 초과·제어 문자는 400 `CREATOR_NAME_INVALID`. 그 회원의 모든 게임에 바로 보인다(DEC-0280) |
+| GET /developer/apps | 본인 앱 객체[]. 삭제한 게임은 빠진다. 운영자 중지 중이면 마지막 중지 사유 `stopReason`을 준다(DEC-0255) |
+| POST /developer/apps | `{name, creatorName?}` → `{id,...}`. 제작자 이름이 없는 회원은 `creatorName`이 필수다(없으면 400 `CREATOR_NAME_REQUIRED`). 이미 있으면 바꾸지 않는다(DEC-0280) |
+| PUT /developer/apps/:id/info | `{name,description,revision}` → `{ok:true}`. 소유자만, 삭제한 게임은 404. 모든 버전의 이름·설명을 바꾸며 파일·권한·동의 지문은 그대로다. 공개 중단·운영자 중지 중에는 공개되지 않는다(DEC-0259) |
+| DELETE /developer/apps/:id | `{confirmed:true,revision}` → `{ok:true}`. 소유자만 바로 삭제한다. 공개를 내리고 실행 세션을 끊으며 모든 버전의 번들 파일 정리(`game_file_cleanups`, worker)를 넣는다. 이후 그 게임의 모든 요청은 404다(DEC-0258) |
 | POST /developer/apps/:id/version-uploads | `{description, name?, category?, permissions?, apiOrigins?, privacyNotice?, rightsConfirmed:true}` → `{uploadId, expiresAt, limits}`. 본인 게임만. `rightsConfirmed`가 `true`가 아니면 400 `RIGHTS_CONFIRMATION_REQUIRED`. `noPaymentsOrAdsConfirmed:true`(유료 판매·결제·광고 SDK·광고 수익화 없음 자기 확인, DEC-0252)는 검수가 꺼져 있으면 필수(없으면 400 `NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED`)이고 켜져 있으면 선택이다. 보내면 확인한 회원·시각·문구 판을 버전에 기록한다. 업로드 번호는 1시간·1회용 |
 | PUT /developer/apps/:id/version-uploads/:uploadId | application/zip 원문(스트리밍) → 버전 객체. 맨 위 `index.html`만 필수이며 `manifest.json`은 읽지 않는다. 버전 번호는 서버가 1, 2, 3… 순서로 붙인다. X-CSRF-Token 필수 |
 | POST /developer/apps/:id/versions | 410 `UPLOAD_FLOW_CHANGED`. 위 두 단계를 쓴다 |
@@ -58,7 +62,7 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | GET /operator/reviews | 검수 판 객체[] |
 | POST /operator/versions/:id/decisions | `{decision:'approved'|'changes_requested'|'rejected',reason}` |
 | POST /developer/apps/:id/releases | `{versionId,revision}`. 검수 켜짐: 승인 판만(409 `VERSION_NOT_APPROVED`). 검수 꺼짐: 검사 통과·유료 판매·광고 없음 확인이 있는 판을 승인 없이 공개(없으면 409 `NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED`, 운영자가 반려한 판은 409 `VERSION_REJECTED`). 운영자 중지·종료 중이면 409 `PUBLICATION_BLOCKED` |
-| PUT /developer/apps/:id/publication | `{published:boolean,revision}`. 다시 공개는 새 공개 요청으로 보고 그때의 검수 설정을 적용한다. 공개되는 순간(`published_at`)을 기록해 목록 순서로 쓴다. 이미 공개 중인 게임의 새 버전 공개는 이 시각을 바꾸지 않는다 |
+| PUT /developer/apps/:id/publication | `{published:boolean,revision,versionId?}`. 공개 중단은 하던 판을 두고 새 실행만 막는다(DEC-0257). 다시 공개의 `versionId`가 없으면 중단 직전 버전이다(DEC-0259). 운영자 중지 중 다시 공개는 409 `PUBLICATION_BLOCKED`. 다시 공개는 새 공개 요청으로 보고 그때의 검수 설정을 적용한다. 공개되는 순간(`published_at`)을 기록해 목록 순서로 쓴다. 이미 공개 중인 게임의 새 버전 공개는 이 시각을 바꾸지 않는다 |
 | PUT /operator/apps/:id/availability | `{status:'allowed'|'normal_suspended'|'emergency_suspended',reason,revision}` |
 | GET /operator/apps | 앱 객체[] |
 | GET /operator/users | 사용자 최소 객체[] |

@@ -48,6 +48,7 @@ export function GameList({ revision }: { revision: number }): React.JSX.Element 
               <Link to={paths.game(game.id)} className="game-card">
                 <span className="game-thumb" aria-hidden="true">{game.name.slice(0, 1)}</span>
                 <strong className="game-card-name">{game.name}</strong>
+                {game.creatorName && <span className="game-card-creator">{game.creatorName}</span>}
                 <span className="game-card-meta">버전 {game.version} · <span className="free">무료</span></span>
               </Link>
             </li>

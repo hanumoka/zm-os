@@ -32,7 +32,7 @@ try{
   step='developer-approval';
   const application=await developer.request('/developer/applications','POST',{displayName:'게임 예제 개발자',email:'game@example.test',description:'웹 게임의 일반 배포 흐름 검증'});
   await operator.request('/operator/developer-applications/'+application.id+'/decisions','POST',{decision:'approved',reason:'격리 시험의 일반 개발자 승인'});
-  const app=await developer.request('/developer/apps','POST',{name:'Freedoom · DOOM 엔진 체험'});
+  const app=await developer.request('/developer/apps','POST',{name:'Freedoom · DOOM 엔진 체험',creatorName:'시험 제작자'});
   const dist=await buildProject(join(root,'examples/freedoom'));
   const files=await collectDirectory(dist);const manifest=JSON.parse(await readFile(join(dist,'manifest.json'),'utf8'));manifest.appId=app.id;
   files.find(file=>file.path==='manifest.json').data=Buffer.from(JSON.stringify(manifest));

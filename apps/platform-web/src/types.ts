@@ -19,6 +19,8 @@ export interface ManagedApp {
   currentVersionId?: string;
   closureRequested?: boolean;
   closed?: boolean;
+  /** Operator's reason while the game is stopped; sent to the owner only (DEC-0255). */
+  stopReason?: string | null;
 }
 export interface AppVersion {
   id: string;

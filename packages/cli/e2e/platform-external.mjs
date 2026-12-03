@@ -49,7 +49,7 @@ try {
     await admin.call(`/operator/developer-applications/${application.id}/decisions`, 'POST', { decision: 'approved', reason: '로컬 시험 승인' });
     await admin.refresh();
   }
-  const app = await admin.call('/developer/apps', 'POST', { name }); appId = app.id;
+  const app = await admin.call('/developer/apps', 'POST', { name, creatorName: '시험 제작자' }); appId = app.id;
   await cp(path.join(root, 'examples/api-client'), project, { recursive: true, filter: source => !['dist', '.zm-output.json'].includes(path.basename(source)) });
   const manifest = JSON.parse(await readFile(path.join(project, 'manifest.json'), 'utf8')); manifest.appId = appId; manifest.name = name;
   await writeFile(path.join(project, 'manifest.json'), JSON.stringify(manifest, null, 2));

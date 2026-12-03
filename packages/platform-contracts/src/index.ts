@@ -173,6 +173,39 @@ export interface UserView {
   emailAddress?: string;
   csrf: string;
   requiresReauth?: boolean;
+  /** Public creator name (DEC-0280); null until the member registers a first game. */
+  creatorName: string | null;
+}
+/** DEC-0280 6: the implementation sets the length cap. Counted in Unicode code points. */
+export const CREATOR_NAME_MAX = 40;
+/**
+ * Control characters, line/paragraph separators and bidirectional overrides would let a name
+ * break the card layout or disguise itself, so they are refused.
+ */
+const CREATOR_NAME_FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/u;
+/**
+ * Minimal creator name rules (DEC-0280 6): trim, not empty, at most CREATOR_NAME_MAX characters,
+ * no control characters. Duplicates and banned words are not checked (DEC-0280 7).
+ * Returns the trimmed name, or the problem as a Korean message.
+ */
+export function checkCreatorName(
+  value: unknown,
+): { ok: true; name: string } | { ok: false; message: string } {
+  if (typeof value !== "string")
+    return { ok: false, message: "제작자 이름을 입력해 주세요." };
+  const name = value.trim();
+  if (!name) return { ok: false, message: "제작자 이름을 입력해 주세요." };
+  if ([...name].length > CREATOR_NAME_MAX)
+    return {
+      ok: false,
+      message: `제작자 이름은 ${CREATOR_NAME_MAX}자 이하로 입력해 주세요.`,
+    };
+  if (CREATOR_NAME_FORBIDDEN.test(name))
+    return {
+      ok: false,
+      message: "제작자 이름에 줄바꿈이나 제어 문자는 쓸 수 없습니다.",
+    };
+  return { ok: true, name };
 }
 export interface AppView {
   id: string;
@@ -186,12 +219,14 @@ export interface AppView {
   unavailableReason?: string;
 }
 /**
- * One game in the public list (DEC-0234, DEC-0269). Public fields only: no owner, permissions,
- * external origins or review data. A member display name is not decided yet, so none is sent.
+ * One game in the public list (DEC-0234, DEC-0269). Public fields only: no owner ID, permissions,
+ * external origins or review data. The creator name is public (DEC-0280 4).
  */
 export interface PublicGameSummary {
   id: string;
   name: string;
+  /** The owner's current creator name; null only for games registered before DEC-0280. */
+  creatorName: string | null;
   /** Server-numbered version currently public (DEC-0264). */
   version: string;
   /** When the game last became public; the list is ordered by this, newest first. */

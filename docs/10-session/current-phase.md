@@ -1,6 +1,10 @@
 # Current Phase
 
-## 2026-12-03 게임 커뮤니티 화면 (zm-docs DEC-0274 3단계, DEC-0279) — ✅ 구현, 🔄 검토 대기
+## 2026-12-03 내 게임 관리와 제작자 이름 (zm-docs DEC-0274 4단계, DEC-0280) — ✅ 구현, 🔄 검토 대기
+
+작업 브랜치 `feat/my-games-and-creator-name`(분기 기준 `main@84045a1`)에 구현했으며 main 반영 전이다. 내 게임(`/my/games`)에서 공개 중단·다시 공개(DEC-0257·0259)·게임 정보 수정(DEC-0259)·확인 뒤 바로 삭제(DEC-0258)를 하고, 운영자가 중지한 게임은 중지 사유를 보인다(DEC-0255). 처음 게임을 올릴 때 제작자 이름을 받아 목록·소개에 공개하고 내 계정에서 바꾼다(DEC-0280). API는 [시험 계약](../01-architecture/platform-api-trial.md)에, 고른 세부·검증·한계는 [2026-12 기록](../11-archive/2026-12.md)에 있다. 다음은 DEC-0274 5단계(운영자 게임 중지 한 종류와 계정 정지)이며 시작하지 않았다.
+
+## 2026-12-03 게임 커뮤니티 화면 (zm-docs DEC-0274 3단계, DEC-0279) — ✅ main 반영(PR #4, `main@84045a1`)
 
 작업 브랜치 `feat/community-screens`(분기 기준 `main@7e34ef8`)에 구현했으며 main 반영 전이다. zm-docs DEC-0279대로 `apps/platform-web`에 만들었다. 첫 화면(`/`)은 공개 게임 목록이고, 게임 소개(`/games/:id`)·플레이(`/games/:id/play`)·내 게임(`/my/games`)·게임 등록(`/my/games/new`)·새 버전(`/my/games/:id/versions/new`)·로그인(`/login?next=`)·내 계정(`/account`)을 더했다. 가상 OS 바탕화면은 `/desktop`으로 옮겨 그대로 두었다. 공개 목록·소개 API(`GET /v1/games`, `GET /v1/games/:id`)는 [시험 계약](../01-architecture/platform-api-trial.md)에, 고른 세부·검증·한계는 [2026-12 기록](../11-archive/2026-12.md)에 있다. 1~3단계가 모였으므로 「올리고, 다른 사람이 들어와 해 보는」 흐름을 소유자가 확인할 차례다. 다음은 DEC-0274 4단계(내 게임 관리: 공개 중단·다시 공개·삭제)이며 시작하지 않았다.
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes,createHash } from 'node:crypto';
-import { readFile,mkdtemp,rm,readdir,writeFile } from 'node:fs/promises';
+import { readFile,mkdtemp,rm,readdir,writeFile,chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -65,7 +65,19 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
     await t.test('개발자 승인 없이 정상 회원이 본인 게임 등록·버전 제출 (DEC-0180)',async()=>{
       assert.equal((await alice.ok<UserView>('/me')).developer,false);
       assert.equal((await guest.call('/developer/apps','POST',{name:'방문자 등록'})).status,401);
-      const trial=await alice.ok<{id:string}>('/developer/apps','POST',{name:'승인 없는 등록'});
+      // DEC-0280 1·5: not asked at signup; the first game needs a creator name.
+      assert.equal((await alice.ok<UserView>('/me')).creatorName,null);
+      const noName=await alice.call('/developer/apps','POST',{name:'이름 없는 등록'});assert.equal(noName.status,400);assert.equal(noName.data.code,'CREATOR_NAME_REQUIRED');
+      for(const creatorName of ['','   ','가'.repeat(41),'줄\n바꿈','제어\u0007문자','방향\u202E뒤집기']){
+        const refused=await alice.call('/developer/apps','POST',{name:'규칙 위반 등록',creatorName});assert.equal(refused.status,400,JSON.stringify(creatorName));assert.equal(refused.data.code,'CREATOR_NAME_INVALID');
+      }
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM apps WHERE owner_id=$1",[aliceUser.id])).rows[0]?.n,0,'거부된 등록은 게임을 만들지 않는다');
+      const trial=await alice.ok<{id:string}>('/developer/apps','POST',{name:'승인 없는 등록',creatorName:'  앨리스 공방 🎮 '+'가'.repeat(31)+'  '});
+      assert.equal((await alice.ok<UserView>('/me')).creatorName,'앨리스 공방 🎮 '+'가'.repeat(31),'앞뒤 공백을 지우고 40자까지 받는다');
+      const secondGame=await alice.ok<{id:string}>('/developer/apps','POST',{name:'두 번째 등록',creatorName:'무시되는 이름'});
+      await alice.ok(`/developer/apps/${secondGame.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${secondGame.id}/closure-confirmations`,'POST',{reason:'두 번째 등록 정리'});
+      assert.equal((await alice.ok<UserView>('/me')).creatorName,'앨리스 공방 🎮 '+'가'.repeat(31),'이미 있으면 등록에서 바꾸지 않는다');
+      await alice.ok('/me/creator-name','PUT',{creatorName:'앨리스'});
       const version=await upload(alice,trial.id);
       assert.equal((await sendVersion(bob,trial.id)).status,403);
       const ticket=await alice.ok<{uploadId:string}>(`/developer/apps/${trial.id}/version-uploads`,'POST',gameInput());
@@ -265,14 +277,22 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       const hidden=await unavailableBody(older.id);assert.deepEqual(hidden,{code:'GAME_UNAVAILABLE',message:'이용할 수 없는 게임입니다.'});
       await alice.ok(`/developer/apps/${older.id}/releases`,'POST',{versionId:older.version,revision:await revision(older.id)});
       await alice.ok(`/developer/apps/${newer.id}/releases`,'POST',{versionId:newer.version,revision:await revision(newer.id)});
-      type Summary={id:string;name:string;version:string;publishedAt:string};
+      type Summary={id:string;name:string;version:string;publishedAt:string;creatorName:string|null};
       const listed=async(q=''):Promise<string[]>=>(await guest.ok<Summary[]>(`/games?${new URLSearchParams({q})}`)).map(item=>item.id).filter(id=>[older.id,newer.id].includes(id));
       // 1) Non-members read the list; newest publication first; only public fields.
       assert.deepEqual(await listed(),[newer.id,older.id]);
       const all=await guest.ok<Summary[]>('/games');
-      for(const item of all)assert.deepEqual(Object.keys(item).sort(),['id','name','publishedAt','version']);
+      for(const item of all)assert.deepEqual(Object.keys(item).sort(),['creatorName','id','name','publishedAt','version']);
       const page=await guest.ok<Record<string,unknown>>(`/games/${older.id}`);
-      assert.deepEqual(Object.keys(page).sort(),['description','id','name','publishedAt','version']);
+      assert.deepEqual(Object.keys(page).sort(),['creatorName','description','id','name','publishedAt','version']);
+      // DEC-0280 3·4: non-members see the creator name; a rename shows on every game of the member.
+      assert.equal(page.creatorName,'앨리스');assert.ok(all.filter(item=>[older.id,newer.id].includes(item.id)).every(item=>item.creatorName==='앨리스'));
+      assert.equal((await guest.call('/me/creator-name','PUT',{creatorName:'방문자'})).status,401);
+      const badRename=await alice.call('/me/creator-name','PUT',{creatorName:' '});assert.equal(badRename.status,400);assert.equal(badRename.data.code,'CREATOR_NAME_INVALID');
+      assert.equal((await alice.ok<{creatorName:string}>('/me/creator-name','PUT',{creatorName:' 새 이름 공방 '})).creatorName,'새 이름 공방');
+      assert.deepEqual((await guest.ok<Summary[]>('/games')).filter(item=>[older.id,newer.id].includes(item.id)).map(item=>item.creatorName),['새 이름 공방','새 이름 공방']);
+      assert.equal((await guest.ok<{creatorName:string}>(`/games/${older.id}`)).creatorName,'새 이름 공방');
+      await alice.ok('/me/creator-name','PUT',{creatorName:'앨리스'});
       assert.equal(page.name,'목록 시험 가');assert.equal(page.version,'1');assert.equal(page.description,'설명 속 낱말 zzdesc');
       // 2) Name search only: a word that is only in the description finds nothing.
       assert.deepEqual(await listed('시험 가'),[older.id]);assert.deepEqual(await listed('목록 시험'),[newer.id,older.id]);assert.deepEqual(await listed('zzdesc'),[]);
@@ -292,6 +312,146 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.equal((await guest.call('/app-sessions','POST',{appId:older.id})).status,401);
       for(const id of [older.id,newer.id]){await alice.ok(`/developer/apps/${id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${id}/closure-confirmations`,'POST',{reason:'목록 시험 정리'});}
       assert.deepEqual(await listed(),[]);assert.deepEqual(await unavailableBody(older.id),hidden);
+    });
+    await t.test('내 게임 관리: 공개 중단은 하던 판을 두고 새 실행만 막음·다시 공개와 버전 고르기·확인 실패면 중단 유지 (DEC-0257·0259)',async()=>{
+      const game=await alice.ok<{id:string}>('/developer/apps','POST',{name:'관리 시험'});
+      const revision=async():Promise<number>=>(await db.pool.query<{revision:number}>('SELECT revision FROM apps WHERE id=$1',[game.id])).rows[0]!.revision;
+      const publication=(client:Client,data:Record<string,unknown>):Promise<Result>=>client.call(`/developer/apps/${game.id}/publication`,'PUT',data);
+      const v1=await upload(alice,game.id,{...gameInput(),name:'관리 시험',description:'첫 소개'});assert.ok(await workOnce(db,cfg));
+      await alice.ok(`/developer/apps/${game.id}/releases`,'POST',{versionId:v1.id,revision:await revision()});
+      await consent(bob,game.id);const running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:game.id});
+      const hidden={code:'GAME_UNAVAILABLE',message:'이용할 수 없는 게임입니다.'};
+      const listed=async():Promise<boolean>=>(await guest.ok<Array<{id:string}>>('/games')).some(item=>item.id===game.id);
+      assert.equal(await listed(),true);
+      // 1) Only the owner, logged in and active, stops publication. Others change nothing.
+      assert.equal((await publication(guest,{published:false,revision:await revision()})).status,401);
+      assert.equal((await publication(bob,{published:false,revision:await revision()})).status,403);
+      assert.equal((await publication(owner,{published:false,revision:await revision()})).status,403,'운영자도 남의 게임의 공개를 중단하지 못한다');
+      assert.equal(await listed(),true);
+      await alice.ok(`/developer/apps/${game.id}/publication`,'PUT',{published:false,revision:await revision()});
+      // 2) Unpublished: out of the list, the share URL answers like a missing game, no new launch.
+      assert.equal(await listed(),false);const page=await guest.call(`/games/${game.id}`);assert.equal(page.status,404);assert.deepEqual(page.data,hidden);
+      assert.equal((await bob.call('/app-sessions','POST',{appId:game.id})).status,403);
+      // 3) The running play is not closed (DEC-0257 4), and nothing is deleted (DEC-0257 8).
+      assert.equal((await bob.call(`/app-sessions/${running.id}`)).status,200);assert.equal((await fetch(running.documentUrl)).status,200);
+      assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM versions WHERE app_id=$1',[game.id])).rows[0]?.n,1);
+      // 4) While unpublished the owner edits the game info, uploads and previews; nothing becomes public (DEC-0259 1·4).
+      assert.equal((await guest.call(`/developer/apps/${game.id}/info`,'PUT',{name:'남의 수정',description:'x',revision:await revision()})).status,401);
+      assert.equal((await bob.call(`/developer/apps/${game.id}/info`,'PUT',{name:'남의 수정',description:'x',revision:await revision()})).status,403);
+      assert.equal((await alice.call(`/developer/apps/${game.id}/info`,'PUT',{name:' ',description:'x',revision:await revision()})).status,400);
+      await alice.ok(`/developer/apps/${game.id}/info`,'PUT',{name:'관리 시험 새 이름',description:'고친 소개',revision:await revision()});
+      const v2=await upload(alice,game.id,{...gameInput(),name:'관리 시험 새 이름',description:'고친 소개'});assert.ok(await workOnce(db,cfg));
+      assert.equal((await alice.ok<AppSessionView>('/preview-sessions','POST',{versionId:v2.id,confirmed:true})).isPreview,true);
+      assert.equal((await guest.call(`/games/${game.id}`)).status,404);assert.equal(await listed(),false);
+      // 5) A failed check keeps it unpublished: a version of another game, or not yet checked.
+      const pendingVersion=await upload(alice,game.id);
+      for(const versionId of [memoVersion,pendingVersion.id]){
+        const refused=await publication(alice,{published:true,versionId,revision:await revision()});assert.equal(refused.status,409,versionId);
+        assert.equal(await listed(),false);assert.equal((await db.pool.query('SELECT published FROM apps WHERE id=$1',[game.id])).rows[0]?.published,false);
+      }
+      assert.ok(await workOnce(db,cfg));
+      assert.equal((await publication(alice,{published:false,versionId:v2.id,revision:await revision()})).status,400);
+      // 6) Publishing again defaults to the version public before the stop; the edit shows only now.
+      assert.equal((await publication(bob,{published:true,revision:await revision()})).status,403);
+      await alice.ok(`/developer/apps/${game.id}/publication`,'PUT',{published:true,revision:await revision()});
+      let shown=await guest.ok<{name:string;version:string;description:string}>(`/games/${game.id}`);
+      assert.deepEqual([shown.name,shown.version,shown.description],['관리 시험 새 이름','1','고친 소개']);assert.equal(await listed(),true);
+      // 7) Or the owner picks another eligible version when publishing again (DEC-0259 2).
+      await alice.ok(`/developer/apps/${game.id}/publication`,'PUT',{published:false,revision:await revision()});
+      await alice.ok(`/developer/apps/${game.id}/publication`,'PUT',{published:true,versionId:v2.id,revision:await revision()});
+      shown=await guest.ok(`/games/${game.id}`);assert.equal(shown.version,'2');
+      const audit=(await db.pool.query<{detail:{published:boolean;versionId?:string}}>("SELECT detail FROM audit_events WHERE action='app.publication' AND target_id=$1 ORDER BY created_at",[game.id])).rows.map(row=>[row.detail.published,row.detail.versionId??null]);
+      assert.deepEqual(audit,[[false,null],[true,v1.id],[false,null],[true,v2.id]]);
+      // 8) Operator stop and owner unpublish are separate: the owner may unpublish a stopped game, may not
+      // publish it again while stopped, sees the reason, and lifting the stop keeps the owner's unpublish (DEC-0257 7, DEC-0255).
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'normal_suspended',reason:'관리 시험 중지 사유',revision:await revision()});
+      type Managed={id:string;availability:string;published:boolean;stopReason:string|null};
+      assert.equal((await alice.ok<Managed[]>('/developer/apps')).find(item=>item.id===game.id)?.stopReason,'관리 시험 중지 사유');
+      assert.equal((await bob.ok<Managed[]>('/developer/apps')).some(item=>item.id===game.id),false);
+      assert.equal(JSON.stringify(await guest.call(`/games/${game.id}`)).includes('관리 시험 중지 사유'),false);
+      await alice.ok(`/developer/apps/${game.id}/publication`,'PUT',{published:false,revision:await revision()});
+      const blocked=await publication(alice,{published:true,revision:await revision()});assert.equal(blocked.status,409);assert.equal(blocked.data.code,'PUBLICATION_BLOCKED');
+      await alice.ok(`/developer/apps/${game.id}/info`,'PUT',{name:'관리 시험 새 이름',description:'중지 중 고친 소개',revision:await revision()});
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'allowed',reason:'해제',revision:await revision()});
+      const lifted=(await alice.ok<Managed[]>('/developer/apps')).find(item=>item.id===game.id)!;assert.equal(lifted.published,false);assert.equal(lifted.stopReason,null);
+      assert.equal(await listed(),false);
+      await alice.ok(`/developer/apps/${game.id}/publication`,'PUT',{published:true,revision:await revision()});
+      assert.equal((await guest.ok<{description:string}>(`/games/${game.id}`)).description,'중지 중 고친 소개');
+      await alice.ok(`/developer/apps/${game.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${game.id}/closure-confirmations`,'POST',{reason:'관리 시험 정리'});
+    });
+    await t.test('내 게임 바로 삭제: 확인 필수·소유자만·플레이 중 실행 권한 종료·공개 응답 차단·번들 파일만 정리·실패 시 재시도 (DEC-0258)',async()=>{
+      const game=await alice.ok<{id:string}>('/developer/apps','POST',{name:'삭제 시험'});
+      const revision=async():Promise<number>=>(await db.pool.query<{revision:number}>('SELECT revision FROM apps WHERE id=$1',[game.id])).rows[0]!.revision;
+      const v1=await upload(alice,game.id,{...gameInput(),name:'삭제 시험'});assert.ok(await workOnce(db,cfg));
+      const v2=await upload(alice,game.id,{...gameInput(),name:'삭제 시험'});assert.ok(await workOnce(db,cfg));
+      await alice.ok(`/developer/apps/${game.id}/releases`,'POST',{versionId:v1.id,revision:await revision()});
+      await consent(bob,game.id);const running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:game.id});
+      assert.equal((await fetch(running.documentUrl)).status,200);
+      // An operator stop record that the deletion must keep (DEC-0258 7).
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'normal_suspended',reason:'삭제 전 중지',revision:await revision()});
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'allowed',reason:'삭제 전 해제',revision:await revision()});
+      const remove=(client:Client,data:unknown):Promise<Result>=>client.call(`/developer/apps/${game.id}`,'DELETE',data);
+      // 1) Confirmation is required; non-owners, operators and visitors change nothing.
+      assert.equal((await remove(alice,{revision:await revision()})).status,400);
+      assert.equal((await remove(alice,{confirmed:false,revision:await revision()})).status,400);
+      assert.equal((await remove(guest,{confirmed:true,revision:await revision()})).status,401);
+      assert.equal((await remove(bob,{confirmed:true,revision:await revision()})).status,403);
+      assert.equal((await remove(owner,{confirmed:true,revision:await revision()})).status,403);
+      assert.equal((await remove(alice,{confirmed:true,revision:(await revision())-1})).status,409);
+      assert.equal((await guest.call(`/games/${game.id}`)).status,200);assert.equal((await bob.call(`/app-sessions/${running.id}`)).status,200);
+      // A suspended owner cannot delete either.
+      await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'suspended',reason:'삭제 권한 확인'});
+      assert.equal((await remove(alice,{confirmed:true,revision:await revision()})).status,403);
+      await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'active',reason:'해제'});await alice.login('alice');
+      assert.equal((await guest.call(`/games/${game.id}`)).status,200);
+      const zips=[v1.id,v2.id].map(id=>join(files,'uploads',`${id}.zip`));const prepared=async():Promise<string[]>=>(await readdir(join(files,'prepared'))).filter(name=>name.startsWith(v1.id)||name.startsWith(v2.id));
+      for(const zip of zips)await readFile(zip);assert.equal((await prepared()).length,2);
+      const otherFiles=(await readdir(join(files,'uploads'))).filter(name=>!name.startsWith(v1.id)&&!name.startsWith(v2.id));
+      // 2) The owner deletes the public game at once.
+      await alice.ok(`/developer/apps/${game.id}`,'DELETE',{confirmed:true,revision:await revision()});
+      // 3) Gone from the list and the owner's games; every public read answers like a missing game.
+      assert.deepEqual((await guest.call(`/games/${game.id}`)).data,{code:'GAME_UNAVAILABLE',message:'이용할 수 없는 게임입니다.'});
+      assert.equal((await guest.ok<Array<{id:string}>>('/games')).some(item=>item.id===game.id),false);
+      assert.equal((await alice.ok<Array<{id:string}>>('/developer/apps')).some(item=>item.id===game.id),false);
+      assert.equal((await guest.call(`/store/apps/${game.id}`)).status,404);
+      // 4) Issued run grants end: the open play screen's check fails and its files are refused.
+      assert.equal((await bob.call(`/app-sessions/${running.id}`)).status,403);assert.equal((await fetch(running.documentUrl)).status,403);
+      assert.notEqual((await bob.call('/app-sessions','POST',{appId:game.id})).status,200);
+      assert.equal((await alice.call('/preview-sessions','POST',{versionId:v2.id,confirmed:true})).status,404);
+      // Publishing again, editing, uploading, operator stop changes and a second delete cannot undo it (DEC-0258 7, DEC-0259 6).
+      for(const [client,path,method,data] of [
+        [alice,`/developer/apps/${game.id}/publication`,'PUT',{published:true,revision:await revision()}],
+        [alice,`/developer/apps/${game.id}/releases`,'POST',{versionId:v2.id,revision:await revision()}],
+        [alice,`/developer/apps/${game.id}/info`,'PUT',{name:'되살리기',description:'x',revision:await revision()}],
+        [alice,`/developer/apps/${game.id}/version-uploads`,'POST',gameInput()],
+        [alice,`/developer/apps/${game.id}`,'DELETE',{confirmed:true,revision:await revision()}],
+        [owner,`/operator/apps/${game.id}/availability`,'PUT',{status:'normal_suspended',reason:'삭제 뒤 중지',revision:await revision()}],
+      ] as Array<[Client,string,string,unknown]>)assert.equal((await client.call(path,method,data)).status,404,`${method} ${path}`);
+      assert.equal((await guest.call(`/games/${game.id}`)).status,404);
+      // 5) Cleanup starts without waiting: one job per version with its targets. A failed removal is
+      // recorded and retried, and the game stays deleted meanwhile.
+      const jobs=async():Promise<Array<{version_id:string;status:string;attempts:number;targets:string[];removed:string[];error:string}>>=>(await db.pool.query('SELECT version_id,status,attempts,targets,removed,error FROM game_file_cleanups WHERE app_id=$1 ORDER BY version_id',[game.id])).rows;
+      assert.deepEqual((await jobs()).map(job=>[job.status,job.targets.length]),[['queued',2],['queued',2]]);
+      const stuck=join(files,'prepared',(await prepared()).find(name=>name.startsWith(v1.id))!);
+      const rootUser=process.getuid?.()===0;
+      if(!rootUser){
+        await chmod(stuck,0o500);
+        try{while(await workOnce(db,cfg)){/* Run every due cleanup once. */}}finally{await chmod(stuck,0o700);}
+        const failed=(await jobs()).find(job=>job.version_id===v1.id)!;
+        assert.equal(failed.status,'retry_wait');assert.equal(failed.attempts,1);assert.ok(failed.error);
+        assert.equal((await guest.call(`/games/${game.id}`)).status,404);
+        await db.pool.query("UPDATE game_file_cleanups SET next_attempt_at=now() WHERE app_id=$1",[game.id]);
+      }
+      while(await workOnce(db,cfg)){/* Retry the due cleanup. */}
+      const done=await jobs();assert.deepEqual(done.map(job=>job.status),['completed','completed']);
+      for(const job of done)assert.ok(job.removed.length>=1,JSON.stringify(job));
+      for(const zip of zips)await assert.rejects(readFile(zip));assert.deepEqual(await prepared(),[]);
+      // 6) Only this game's bundle files: other games' files, versions rows and other members' data stay.
+      assert.deepEqual((await readdir(join(files,'uploads'))).filter(name=>!name.startsWith(v1.id)&&!name.startsWith(v2.id)).sort(),otherFiles.sort());
+      assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM consents WHERE app_id=$1',[game.id])).rows[0]?.n,1);
+      // 7) Operator stop records stay.
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action='app.availability' AND target_id=$1",[game.id])).rows[0]?.n,2);
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action='app.deleted' AND target_id=$1 AND actor_id=$2",[game.id,aliceUser.id])).rows[0]?.n,1);
     });
     await t.test('파일 기록 뒤 DB INSERT 실패 시 업로드 원문과 행을 함께 정리',async()=>{
       const before=(await readdir(join(files,'uploads'))).sort();
