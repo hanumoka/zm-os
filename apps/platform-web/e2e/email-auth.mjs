@@ -29,7 +29,9 @@ async function main(){
     await page.getByLabel('설정할 비밀번호 확인',{exact:true}).fill(value);await submit.click();
     await page.getByLabel('설정할 비밀번호',{exact:true}).waitFor({state:'detached'});
     // The mail link opens at / (now the game list); the rest of this check uses the desktop.
-    await page.goto(origin+'/desktop');
+    // Switch in-page (no reload) so the completion notice the next steps close stays shown.
+    await page.evaluate(()=>{history.pushState(null,'','/desktop');window.dispatchEvent(new PopStateEvent('popstate'));});
+    await button('시작 메뉴').waitFor();
   }
   try{
     await page.goto(origin+"/desktop");await openAccount();await button('이메일 회원가입').click();
