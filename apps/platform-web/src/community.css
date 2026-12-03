@@ -249,3 +249,25 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.game-actions {
+  margin: 0.25rem 0 0.75rem;
+}
+.stop-notice p,
+.delete-confirm p {
+  margin: 0.25rem 0;
+}
+.game-info-form,
+.delete-confirm {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+.delete-confirm {
+  border-color: var(--danger);
+}
+.delete-confirm ul {
+  margin: 0.5rem 0;
+  padding-left: 1.2rem;
+}

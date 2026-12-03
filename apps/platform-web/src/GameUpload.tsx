@@ -15,7 +15,7 @@ import {
 import { api, errorMessage } from "./api";
 import { Empty, Field } from "./components";
 import { Link, currentPath, navigate, paths } from "./router";
-import type { ManagedApp, RunAction } from "./types";
+import type { AppVersion, ManagedApp, RunAction } from "./types";
 const permissionLabels: Record<(typeof permissions)[number], string> = {
   "local-storage": "이 기기에 게임 데이터 저장",
   "cloud-storage": "zm-os 서버에 개인 데이터 저장",
@@ -50,6 +50,8 @@ export function GameUpload({
   const [createdId, setCreatedId] = useState("");
   const [reviewOn, setReviewOn] = useState<boolean | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  /** A new version starts from the latest description, so the game page keeps its text unless changed. */
+  const [lastDescription, setLastDescription] = useState("");
   const [loadError, setLoadError] = useState("");
   const userId = user?.id;
   const active = user?.status === "active" && !user.requiresReauth;
@@ -59,11 +61,13 @@ export function GameUpload({
     void Promise.all([
       api<GameReviewSettingView>("/developer/game-version-review"),
       gameId ? api<ManagedApp[]>("/developer/apps") : Promise.resolve([]),
-    ]).then(([review, apps]) => {
+      gameId ? api<AppVersion[]>(`/developer/apps/${gameId}/versions`).catch(() => []) : Promise.resolve([]),
+    ]).then(([review, apps, versions]) => {
       if (!current) return;
       setReviewOn(review.enabled);
       if (gameId) {
         const found = apps.find(item => item.id === gameId) ?? null;
+        setLastDescription(versions[0]?.manifest?.description ?? "");
         setGame(found);
         if (!found) setLoadError("내 게임에서 이 게임을 찾지 못했습니다.");
       }
@@ -131,7 +135,7 @@ export function GameUpload({
         )}
         {createdId && <p className="notice">게임은 등록했습니다. 아래 정보로 파일만 다시 올리면 됩니다.</p>}
         <Field label="게임 설명">
-          <textarea name="description" required maxLength={2000} rows={5} />
+          <textarea name="description" required maxLength={2000} rows={5} defaultValue={lastDescription} />
         </Field>
         <Field label="웹 게임 ZIP" hint={`ZIP 맨 위에 index.html이 있어야 합니다. 한도: 올리는 ZIP ${size(limits.zipBytes)} · 풀었을 때 ${size(limits.expandedBytes)} · 파일 하나 ${size(limits.fileBytes)} · 파일 ${limits.files.toLocaleString("ko-KR")}개 · 경로 ${limits.pathLength}자`}>
           <input type="file" name="bundle" accept=".zip,application/zip" required onChange={e => setFile(e.target.files?.[0] ?? null)} />
