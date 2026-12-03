@@ -20,7 +20,10 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const apiRoot = join(root, 'apps/api'), webRoot = join(root, 'apps/platform-web');
 const apiRequire = createRequire(join(apiRoot, 'package.json'));
 const webRequire = createRequire(join(webRoot, 'package.json'));
+// community runs first: it covers the first-release game flow (zm-docs DEC-0274), and `all` stops
+// at the first failure, so a flaky desktop check must not hide it.
 const tests = {
+  community: 'community.mjs',
   'external-deletion': 'external-deletion.mjs',
   moderation: 'moderation.mjs',
   'runner-lifecycle': 'runner-lifecycle.mjs',
@@ -30,7 +33,6 @@ const tests = {
   'cloud-notes': 'cloud-notes.mjs',
   freedoom: 'freedoom.mjs',
   workspace: 'workspace.mjs',
-  community: 'community.mjs',
 };
 const mode = process.argv[2] ?? 'all';
 assert.ok(mode === 'all' || Object.hasOwn(tests, mode), '알려진 웹 인수 시험 이름만 지정하세요.');
