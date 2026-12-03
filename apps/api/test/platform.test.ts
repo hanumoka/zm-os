@@ -282,9 +282,9 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       // 1) Non-members read the list; newest publication first; only public fields.
       assert.deepEqual(await listed(),[newer.id,older.id]);
       const all=await guest.ok<Summary[]>('/games');
-      for(const item of all)assert.deepEqual(Object.keys(item).sort(),['creatorName','id','name','publishedAt','version']);
+      for(const item of all)assert.deepEqual(Object.keys(item).sort(),['coverUrl','creatorName','id','name','publishedAt','version']);
       const page=await guest.ok<Record<string,unknown>>(`/games/${older.id}`);
-      assert.deepEqual(Object.keys(page).sort(),['creatorName','description','id','name','publishedAt','version']);
+      assert.deepEqual(Object.keys(page).sort(),['controls','coverUrl','creatorName','description','id','name','publishedAt','screenshots','updateNotes','version']);
       // DEC-0280 3·4: non-members see the creator name; a rename shows on every game of the member.
       assert.equal(page.creatorName,'앨리스');assert.ok(all.filter(item=>[older.id,newer.id].includes(item.id)).every(item=>item.creatorName==='앨리스'));
       assert.equal((await guest.call('/me/creator-name','PUT',{creatorName:'방문자'})).status,401);

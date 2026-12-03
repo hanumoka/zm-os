@@ -26,8 +26,9 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | POST /me/email/password | `{password,newPassword}` → `{ok:true}`. 모든 기존 세션 철회 |
 | GET /store/apps?q=&category=&appType= | AppView[]. appType은 default/developer, 카테고리와 교집합 |
 | GET /store/apps/:id | AppView |
-| GET /games?q= | 로그인 없이 `PublicGameSummary[]`(`id,name,creatorName,version,publishedAt`). `creatorName`은 소유자의 현재 제작자 이름이다(zm-docs DEC-0280). 공개 중인 회원 게임만, 게임 이름으로만 검색, 최근 공개순(zm-docs DEC-0234·DEC-0269) |
-| GET /games/:id | 로그인 없이 `PublicGameView`(요약 + `description`). 없는·공개 전·공개 중단·운영자 중지·종료·삭제·형식이 틀린 ID는 모두 404 `GAME_UNAVAILABLE` 「이용할 수 없는 게임입니다.」만 준다(DEC-0254) |
+| GET /games?q= | 로그인 없이 `PublicGameSummary[]`(`id,name,creatorName,version,publishedAt,coverUrl`). `coverUrl`은 대표 이미지의 같은 origin 경로(없으면 null)다(zm-docs DEC-0268). `creatorName`은 소유자의 현재 제작자 이름이다(zm-docs DEC-0280). 공개 중인 회원 게임만, 게임 이름으로만 검색, 최근 공개순(zm-docs DEC-0234·DEC-0269) |
+| GET /games/:id/images/:imageId | 로그인 없이 그림 원문(`image/png`·`image/jpeg`·`image/webp`, 내용 검사로 정한 형식). 게임이 지금 공개 대상일 때만 준다. 아니면 그림이 있어도 404 `GAME_UNAVAILABLE`(DEC-0254). 응답은 `Cache-Control: no-store`, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin` |
+| GET /games/:id | 로그인 없이 `PublicGameView`(요약 + `description,screenshots,controls,updateNotes`). `updateNotes`는 공개 중인 버전의 것만 준다(DEC-0268). 없는·공개 전·공개 중단·운영자 중지·종료·삭제·형식이 틀린 ID는 모두 404 `GAME_UNAVAILABLE` 「이용할 수 없는 게임입니다.」만 준다(DEC-0254) |
 | GET /me/apps?q=&category=&appType= | AppView[]. 명시적 추가 + 숨기지 않은 기본앱 |
 | PUT /operator/apps/:id/app-type | 운영자만 {appType,reason,revision} → {ok:true}. 소유권·데이터 유지 |
 | PUT 또는 DELETE /me/apps/:id | `{}` → `{ok:true}`. 기본앱은 다시 표시/숨김, 개발자 앱은 추가/제거. 데이터·동의 유지 |
@@ -48,14 +49,21 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | GET /me | 사용자 객체. `creatorName`(없으면 null)을 포함한다 |
 | PUT /me/creator-name | `{creatorName}` → `{creatorName}`. 앞뒤 공백을 지우고 빈 값·40자 초과·제어 문자는 400 `CREATOR_NAME_INVALID`. 그 회원의 모든 게임에 바로 보인다(DEC-0280) |
 | GET /developer/apps | 본인 앱 객체[]. 삭제한 게임은 빠진다. 운영자 중지 중이면 마지막 중지 사유 `stopReason`을 준다(DEC-0255) |
-| POST /developer/apps | `{name, creatorName?}` → `{id,...}`. 제작자 이름이 없는 회원은 `creatorName`이 필수다(없으면 400 `CREATOR_NAME_REQUIRED`). 이미 있으면 바꾸지 않는다(DEC-0280) |
-| PUT /developer/apps/:id/info | `{name,description,revision}` → `{ok:true}`. 소유자만, 삭제한 게임은 404. 모든 버전의 이름·설명을 바꾸며 파일·권한·동의 지문은 그대로다. 공개 중단·운영자 중지 중에는 공개되지 않는다(DEC-0259) |
-| DELETE /developer/apps/:id | `{confirmed:true,revision}` → `{ok:true}`. 소유자만 바로 삭제한다. 공개를 내리고 실행 세션을 끊으며 모든 버전의 번들 파일 정리(`game_file_cleanups`, worker)를 넣는다. 이후 그 게임의 모든 요청은 404다(DEC-0258) |
-| POST /developer/apps/:id/version-uploads | `{description, name?, category?, permissions?, apiOrigins?, privacyNotice?, rightsConfirmed:true}` → `{uploadId, expiresAt, limits}`. 본인 게임만. `rightsConfirmed`가 `true`가 아니면 400 `RIGHTS_CONFIRMATION_REQUIRED`. `noPaymentsOrAdsConfirmed:true`(유료 판매·결제·광고 SDK·광고 수익화 없음 자기 확인, DEC-0252)는 검수가 꺼져 있으면 필수(없으면 400 `NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED`)이고 켜져 있으면 선택이다. 보내면 확인한 회원·시각·문구 판을 버전에 기록한다. 업로드 번호는 1시간·1회용 |
+| POST /developer/apps | `{name, creatorName?, controls?}` → `{id,...}`. `controls`는 조작법(일반 글, 2,000자 이하, DEC-0268). 제작자 이름이 없는 회원은 `creatorName`이 필수다(없으면 400 `CREATOR_NAME_REQUIRED`). 이미 있으면 바꾸지 않는다(DEC-0280) |
+| PUT /developer/apps/:id/info | `{name,description,controls?,revision}` → `{ok:true}`. `controls`를 빼면 조작법은 그대로다. 소유자만, 삭제한 게임은 404. 모든 버전의 이름·설명을 바꾸며 파일·권한·동의 지문은 그대로다. 공개 중단·운영자 중지 중에는 공개되지 않는다(DEC-0259) |
+| GET /developer/apps/:id/page | → `GamePageItemsView` `{controls,cover,screenshots,screenshotLimit}`. 소유자만, 공개 상태와 관계없이(삭제 제외). 그림의 `url`은 아래 소유자 경로다 |
+| POST /developer/apps/:id/images?kind=cover\|screenshot&rightsConfirmed=true | 그림 원문(`Content-Type: image/png`·`image/jpeg`·`image/webp`) → `GameImageView`. 소유자만. 파일 앞부분 서명으로 PNG·JPEG·WebP를 판별하고 SVG·GIF·이름만 바꾼 파일은 415 `IMAGE_TYPE_UNSUPPORTED`. 5 MB 초과 413 `IMAGE_TOO_LARGE`, 가로·세로 4,096픽셀 초과 400 `IMAGE_DIMENSIONS_INVALID`, 권리 확인이 없으면 400 `RIGHTS_CONFIRMATION_REQUIRED`(확인한 회원·시각·문구 판을 그림에 기록). 스크린샷이 운영 설정 장수에 이르면 409 `SCREENSHOT_LIMIT_REACHED`(`limit`). 대표 이미지는 하나이며 새로 올리면 이전 것을 바꾼다(DEC-0268) |
+| GET /developer/apps/:id/images/:imageId | 소유자만 그림 원문. 공개 전·공개 중단·운영자 중지 중에도 본다 |
+| DELETE /developer/apps/:id/images/:imageId | → `{ok:true}`. 소유자만. 파일도 같은 트랜잭션에서 지운다 |
+| DELETE /developer/apps/:id | `{confirmed:true,revision}` → `{ok:true}`. 소유자만 바로 삭제한다. 공개를 내리고 실행 세션을 끊으며 모든 버전의 번들 파일 정리(`game_file_cleanups`, worker)를 넣는다. 소개 그림이 있던 게임은 그림 폴더 정리 작업(`kind='images'`)도 넣는다. 이후 그 게임의 모든 요청은 404다(DEC-0258) |
+| POST /developer/apps/:id/version-uploads | `{description, name?, category?, permissions?, apiOrigins?, privacyNotice?, updateNotes?, rightsConfirmed:true}`. `updateNotes`는 이 버전의 업데이트 내용(2,000자 이하)이며 버전 객체의 `updateNotes`에 남는다(DEC-0268) → `{uploadId, expiresAt, limits}`. 본인 게임만. `rightsConfirmed`가 `true`가 아니면 400 `RIGHTS_CONFIRMATION_REQUIRED`. `noPaymentsOrAdsConfirmed:true`(유료 판매·결제·광고 SDK·광고 수익화 없음 자기 확인, DEC-0252)는 검수가 꺼져 있으면 필수(없으면 400 `NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED`)이고 켜져 있으면 선택이다. 보내면 확인한 회원·시각·문구 판을 버전에 기록한다. 업로드 번호는 1시간·1회용 |
 | PUT /developer/apps/:id/version-uploads/:uploadId | application/zip 원문(스트리밍) → 버전 객체. 맨 위 `index.html`만 필수이며 `manifest.json`은 읽지 않는다. 버전 번호는 서버가 1, 2, 3… 순서로 붙인다. X-CSRF-Token 필수 |
 | POST /developer/apps/:id/versions | 410 `UPLOAD_FLOW_CHANGED`. 위 두 단계를 쓴다 |
 | GET /developer/apps/:id/versions | 버전 객체[] |
 | GET /developer/game-version-review | `{enabled,updatedAt}`. 로그인 회원이 현재 검수 설정을 확인한다 |
+| GET /developer/game-screenshot-limit | `{limit,updatedAt}`. 로그인 회원이 스크린샷 최대 장수를 확인한다(처음 값 5, DEC-0268) |
+| GET /operator/settings/game-screenshot-limit | `{limit,updatedAt}`. 운영자 전용 |
+| PUT /operator/settings/game-screenshot-limit | `{limit:1~20,reason}` → `{limit,updatedAt}`. 운영자 전용, 감사 기록 `setting.game_screenshot_limit`. 이후 올리는 스크린샷부터 적용하며 줄여도 이미 올린 것은 남는다 |
 | GET /operator/settings/game-version-review | `{enabled,updatedAt}`. 운영자 전용 |
 | PUT /operator/settings/game-version-review | `{enabled:boolean,reason}` → `{enabled,updatedAt}`. 운영자 전용, 감사 기록 `setting.game_version_review`. 바꾼 뒤의 공개 요청부터 적용 |
 | POST /developer/versions/:id/submit | 검증 통과한 판 제출 |

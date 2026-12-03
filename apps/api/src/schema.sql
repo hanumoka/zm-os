@@ -208,3 +208,34 @@ CREATE TABLE IF NOT EXISTS withdrawal_games (
  withdrawal_id uuid NOT NULL REFERENCES withdrawals(id), app_id uuid NOT NULL UNIQUE REFERENCES apps(id),
  PRIMARY KEY(withdrawal_id, app_id)
 );
+
+-- DEC-0268 (zm-docs): game page items. Controls text is one per game; update notes are kept per
+-- version and the public page shows the public version's notes only.
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS controls text NOT NULL DEFAULT '';
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS update_notes text NOT NULL DEFAULT '';
+-- One cover and screenshots per game. The type, size and pixel size come from the server's content
+-- check. Each upload keeps the uploader's rights confirmation like a game version (DEC-0265). Rows
+-- of a deleted game stay with the tombstone; its files go with the game file cleanup (DEC-0258 5).
+CREATE TABLE IF NOT EXISTS game_images (
+ id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id),
+ kind text NOT NULL CHECK(kind IN('cover','screenshot')),
+ type text NOT NULL CHECK(type IN('image/png','image/jpeg','image/webp')),
+ bytes integer NOT NULL CHECK(bytes>0), width integer NOT NULL CHECK(width>0), height integer NOT NULL CHECK(height>0),
+ sha256 text NOT NULL,
+ rights_confirmed_by uuid NOT NULL REFERENCES users(id), rights_confirmed_at timestamptz NOT NULL, rights_text_version text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS game_images_one_cover ON game_images(app_id) WHERE kind='cover';
+CREATE INDEX IF NOT EXISTS game_images_app ON game_images(app_id,kind,created_at);
+-- DEC-0268 1-3: the screenshot count is an operator setting, first value 5.
+ALTER TABLE platform_settings DROP CONSTRAINT IF EXISTS platform_settings_key_check;
+ALTER TABLE platform_settings ADD CONSTRAINT platform_settings_key_check CHECK(key IN ('game_version_review','game_screenshot_limit'));
+INSERT INTO platform_settings(key,value) VALUES('game_screenshot_limit','5') ON CONFLICT(key) DO NOTHING;
+-- A deleted game's page images are cleaned like its bundle files: one `images` job per game, which
+-- removes the game's whole image folder. Version jobs keep their version.
+ALTER TABLE game_file_cleanups ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'version';
+ALTER TABLE game_file_cleanups DROP CONSTRAINT IF EXISTS game_file_cleanups_kind_check;
+ALTER TABLE game_file_cleanups ADD CONSTRAINT game_file_cleanups_kind_check CHECK(
+ (kind='version' AND version_id IS NOT NULL) OR (kind='images' AND version_id IS NULL));
+ALTER TABLE game_file_cleanups ALTER COLUMN version_id DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS game_file_cleanups_images ON game_file_cleanups(app_id) WHERE kind='images';
