@@ -37,7 +37,9 @@ try{
   const dist=await buildProject(join(root,'examples/local-notes'));
   const files=await collectDirectory(dist);const manifest=JSON.parse(await readFile(join(dist,'manifest.json'),'utf8'));manifest.appId=app.id;
   files.find(f=>f.path==='manifest.json').data=Buffer.from(JSON.stringify(manifest));
-  const version=await owner.request('/developer/apps/'+app.id+'/versions','POST',await createZip(files),true);
+  // DEC-0264: metadata comes from the upload request; manifest.json in the ZIP is an ordinary file.
+  const ticket=await owner.request('/developer/apps/'+app.id+'/version-uploads','POST',{name:manifest.name,description:manifest.description,category:manifest.category,permissions:manifest.permissions,apiOrigins:manifest.apiOrigins,privacyNotice:manifest.privacyNotice});
+  const version=await owner.request('/developer/apps/'+app.id+'/version-uploads/'+ticket.uploadId,'PUT',await createZip(files),true);
   let validated=false;
   for(let i=0;i<100;i++){const versions=await owner.request('/developer/apps/'+app.id+'/versions');if(versions.find(v=>v.id===version.id)?.validationStatus==='passed'){validated=true;break;}await new Promise(r=>setTimeout(r,100));}
   assert.ok(validated);await owner.request('/developer/versions/'+version.id+'/submit','POST',{});

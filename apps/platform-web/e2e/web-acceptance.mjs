@@ -196,6 +196,13 @@ const upload = async (app, version) => {
   const bundle = path.join(output, `${app.id}-${version}.zip`);
   cli(["pack", source, "--out", bundle, "--json"]);
   await selectApp(app);
+  // DEC-0264: game metadata is entered on the upload form, not read from manifest.json.
+  await page.getByRole("textbox", { name: "게임 설명", exact: true }).fill(manifest.description);
+  await page.getByRole("combobox", { name: "분류", exact: true }).selectOption(manifest.category);
+  for (const permission of manifest.permissions)
+    await page.locator(`input[name="permissions"][value="${permission}"]`).check();
+  await page.getByRole("textbox", { name: /외부 서버 주소/ }).fill(manifest.apiOrigins.join("\n"));
+  await page.getByRole("textbox", { name: /개인정보 처리 안내/ }).fill(manifest.privacyNotice);
   await page.getByLabel("웹 번들 ZIP").setInputFiles(bundle);
   await nav(page, "번들 업로드");
   await success(page, "번들을 업로드했습니다. 검사 결과를 확인해 주세요.");

@@ -43,7 +43,7 @@ class ApiController {
       if (error instanceof ApiError)
         res
           .status(error.status)
-          .json({ code: error.code, message: error.message });
+          .json({ ...error.detail, code: error.code, message: error.message });
       else if (error instanceof ZodError)
         res
           .status(400)

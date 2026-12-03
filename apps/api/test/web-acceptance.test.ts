@@ -7,7 +7,7 @@ import { join,resolve,dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import pg from 'pg';
 import { createZip } from '@zm/cli';
-import { manifestSchema, defaultWorkspace, type WorkspaceView, type AppManifest, type AppView, type AppSessionView, type AppConsentView, type DeveloperProfileView, type UserView } from '@zm/platform-contracts';
+import { defaultWorkspace, type WorkspaceView, type AppView, type AppSessionView, type AppConsentView, type DeveloperProfileView, type UserView } from '@zm/platform-contracts';
 import { Database } from '../src/db.js';
 import { workOnce } from '../src/worker.js';
 import { secret } from '../src/common.js';
@@ -32,7 +32,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
   await admin.query(`CREATE DATABASE ${name}`);
   const url=new URL(local.DATABASE_URL!);url.pathname='/'+name;
   const files=await mkdtemp(join(tmpdir(),'zm-os-web-api-'));
-  const cfg:Config={databaseUrl:url.toString(),files,port:14420,assetPort:14421,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14421',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret()};
+  const cfg:Config={databaseUrl:url.toString(),files,port:14420,assetPort:14421,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14421',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:{zipBytes:5*1024*1024,expandedBytes:20*1024*1024,fileBytes:20*1024*1024,files:256,pathLength:240}};
   const db=new Database(cfg.databaseUrl);await db.migrate();
   const child=spawn(process.execPath,['--import','tsx','src/main.ts'],{cwd:new URL('..',import.meta.url),env:{...process.env,ZM_MODE:'local-test',ZM_TEST_AUTH:'1',DATABASE_URL:cfg.databaseUrl,ZM_FILES:files,PORT:String(cfg.port),ASSET_PORT:String(cfg.assetPort),WEB_ORIGIN:cfg.webOrigin,ASSET_ORIGIN:cfg.assetOrigin,ZM_ASSET_SECRET:cfg.assetSecret},stdio:['ignore','pipe','pipe'],windowsHide:true});
   let logs='';child.stdout.on('data',b=>{logs+=String(b);});child.stderr.on('data',b=>{logs+=String(b);});
@@ -97,22 +97,28 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
     });
     const app=await alice.ok<{id:string}>('/developer/apps','POST',{name:'비공개 작업용 등록명'});
     const other=await alice.ok<{id:string}>('/developer/apps','POST',{name:'별도 외부 앱'});
-    async function bundle(id:string,version:string,notice='개인 메모 저장',displayName?:string):Promise<Buffer>{
-      const manifest:AppManifest={schemaVersion:1,appId:id,version,name:displayName??(id===app.id?'웹 인수 메모':'별도 외부 앱'),description:'인수 시험',category:'tools',entry:'index.html',permissions:['local-storage','app-identity','external-api'],apiOrigins:['http://localhost:4320'],privacyNotice:notice};
-      return createZip([{path:'manifest.json',data:Buffer.from(JSON.stringify(manifest))},{path:'index.html',data:Buffer.from('<!doctype html><title>인수 시험</title><p>'+version+'</p>')}]);
+    const gameInput=(id:string,notice='개인 메모 저장',displayName?:string)=>({name:displayName??(id===app.id?'웹 인수 메모':'별도 외부 앱'),description:'인수 시험',permissions:['local-storage','app-identity','external-api'],apiOrigins:['http://localhost:4320'],privacyNotice:notice});
+    const bundle=()=>createZip([{path:'index.html',data:Buffer.from('<!doctype html><title>인수 시험</title>')}]);
+    /** DEC-0264 two-step upload: metadata for a ticket, then the ZIP to that ticket. */
+    async function sendVersion(client:Client,id:string,notice?:string,displayName?:string){
+      const ticket=await client.call(`/developer/apps/${id}/version-uploads`,'POST',gameInput(id,notice,displayName));
+      if(ticket.status!==200)return ticket;
+      return client.call(`/developer/apps/${id}/version-uploads/${(ticket.data as {uploadId:string}).uploadId}`,'PUT',await bundle());
     }
-    async function upload(id:string,version:string,notice?:string,displayName?:string){const v=await alice.ok<{id:string}>(`/developer/apps/${id}/versions`,'POST',await bundle(id,version,notice,displayName));assert.equal(await workOnce(db,cfg),true);return v.id;}
+    async function upload(id:string,notice?:string,displayName?:string,client=alice){const v=await sendVersion(client,id,notice,displayName);assert.equal(v.status,200,JSON.stringify(v.data));assert.equal(await workOnce(db,cfg),true);return (v.data as {id:string}).id;}
     async function approve(version:string){await alice.ok(`/developer/versions/${version}/submit`,'POST',{});await owner.ok(`/operator/versions/${version}/decisions`,'POST',{decision:'approved',reason:'인수 시험'});}
     async function state(id=app.id){return (await db.pool.query<{revision:number;published:boolean;current_version_id:string|null;availability:string}>('SELECT revision,published,current_version_id,availability FROM apps WHERE id=$1',[id])).rows[0]!;}
     async function release(id:string,version:string){await alice.ok(`/developer/apps/${id}/releases`,'POST',{versionId:version,revision:(await state(id)).revision});}
     async function consent(client:Client,id=app.id){const info=await client.ok<{fingerprint:string}>(`/apps/${id}/consent`);await client.ok(`/me/app-consents/${id}`,'PUT',{fingerprint:info.fingerprint});return info.fingerprint;}
     async function availability(status:string){await owner.ok(`/operator/apps/${app.id}/availability`,'PUT',{status,revision:(await state()).revision,reason:'인수 상태 시험'});}
-    const v1=await upload(app.id,'1.0.0');
+    const v1=await upload(app.id);
     await t.test('소유권 고정·승인된 다른 개발자와 운영자의 대리 변경 거부',async()=>{
       assert.equal((await db.pool.query('SELECT owner_id FROM apps WHERE id=$1',[app.id])).rows[0].owner_id,aliceUser.id);
       assert.equal((await alice.call('/developer/apps','POST',{name:'소유권 위조',ownerId:ownerUser.id})).status,400);
       for(const client of [bob,owner]){
-        assert.equal((await client.call(`/developer/apps/${app.id}/versions`,'POST',await bundle(app.id,'9.0.0'))).status,403);
+        assert.equal((await sendVersion(client,app.id)).status,403);
+        const ticket=await alice.ok<{uploadId:string}>(`/developer/apps/${app.id}/version-uploads`,'POST',gameInput(app.id));
+        assert.equal((await client.call(`/developer/apps/${app.id}/version-uploads/${ticket.uploadId}`,'PUT',await bundle())).status,403);
         assert.equal((await client.call(`/developer/versions/${v1}/submit`,'POST',{})).status,403);
         assert.equal((await client.call(`/developer/apps/${app.id}/releases`,'POST',{versionId:v1,revision:0})).status,403);
       }
@@ -141,8 +147,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       assert.equal((await guest.ok<AppView>(`/store/apps/${app.id}`)).appType,'developer');
       assert.equal((await alice.call('/developer/apps','POST',{name:'구분 위조',appType:'default'})).status,400);
       const manifest=(await db.pool.query('SELECT manifest FROM versions WHERE id=$1',[v1])).rows[0].manifest;
-      assert.equal(manifestSchema.safeParse(manifest).success,true);
-      assert.equal(manifestSchema.safeParse({...manifest,appType:'default'}).success,false);
+      assert.deepEqual(manifest,{schemaVersion:1,appId:app.id,version:'1',name:'웹 인수 메모',description:'인수 시험',category:'games',entry:'index.html',permissions:['local-storage','app-identity','external-api'],apiOrigins:['http://localhost:4320'],privacyNotice:'개인 메모 저장'});
       const before=await state();
       for(const client of [alice,bob])assert.equal((await client.call(`/operator/apps/${app.id}/app-type`,'PUT',{appType:'default',reason:'권한 없는 변경',revision:before.revision})).status,403);
       await setType('default');
@@ -161,9 +166,9 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       const newcomer=new Client(base);
       await newcomer.ok('/test/login','POST',{subject:'bob',provider:'github',ageConfirmed:true});
       assert.equal((await newcomer.ok<AppView[]>('/me/apps'))[0]!.id,app.id);
-      assert.equal((await guest.ok<AppView[]>('/store/apps?appType=default&category=tools&q=메모'))[0]!.id,app.id);
+      assert.equal((await guest.ok<AppView[]>('/store/apps?appType=default&category=games&q=메모'))[0]!.id,app.id);
       assert.deepEqual(await guest.ok('/store/apps?appType=developer'),[]);
-      assert.deepEqual(await bob.ok('/me/apps?appType=default&category=games'),[]);
+      assert.deepEqual(await bob.ok('/me/apps?appType=default&category=tools'),[]);
     });
     await t.test('기본앱 숨김은 계정에 유지·다른 계정과 분리·다시 표시와 지정 해제',async()=>{
       await bob.ok(`/me/apps/${app.id}`,'DELETE');
@@ -205,17 +210,17 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
     });
     await t.test('동의 범위 변경 재동의·새 실행 버전·기존 실행 버전 고정',async()=>{
       const fingerprint=await consent(bob);running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:app.id});
-      const v2=await upload(app.id,'2.0.0');await approve(v2);assert.equal((await state()).current_version_id,v1);await release(app.id,v2);
+      const v2=await upload(app.id);await approve(v2);assert.equal((await state()).current_version_id,v1);await release(app.id,v2);
       assert.equal((await bob.ok<AppSessionView>(`/app-sessions/${running.id}`)).versionId,v1);
       assert.equal((await bob.ok<AppSessionView>('/app-sessions','POST',{appId:app.id})).versionId,v2);
-      const v3=await upload(app.id,'3.0.0','개인 메모와 새 이용 범위 안내');await approve(v3);await release(app.id,v3);
+      const v3=await upload(app.id,'개인 메모와 새 이용 범위 안내');await approve(v3);await release(app.id,v3);
       assert.equal((await bob.call('/app-sessions','POST',{appId:app.id})).status,409);
       assert.equal((await bob.call(`/me/app-consents/${app.id}`,'PUT',{fingerprint})).status,409);
       assert.notEqual(await consent(bob),fingerprint);assert.equal((await bob.call(`/app-sessions/${running.id}`)).status,403);
       running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:app.id});assert.equal(running.versionId,v3);
     });
     await t.test('다른 앱 자격의 코드 교환·권한 조회 거부와 긴급 중지 권한 소멸',async()=>{
-      const otherVersion=await upload(other.id,'1.0.0');await approve(otherVersion);await release(other.id,otherVersion);await consent(bob,other.id);
+      const otherVersion=await upload(other.id);await approve(otherVersion);await release(other.id,otherVersion);await consent(bob,other.id);
       const secondRun=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:other.id});assert.notEqual(secondRun.appUserId,running.appUserId);
       const headers=async(id:string)=>{const credential=await alice.ok<{secret:string}>(`/developer/apps/${id}/credentials`,'POST',{});return {Authorization:'Basic '+Buffer.from(id+':'+credential.secret).toString('base64')};};
       const firstAuth=await headers(app.id),otherAuth=await headers(other.id);
@@ -233,13 +238,13 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
     });
     await t.test('승인 취소 사유·기존 앱 유지·취소 뒤에도 등록·제출·재공개 허용(DEC-0180)·재승인과 앱 중지는 독립',async()=>{
       running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:app.id});
-      const draft=await upload(app.id,'4.0.0',undefined,'미이용 새 버전 이름');
+      const draft=await upload(app.id,undefined,'미이용 새 버전 이름');
       await owner.ok(`/operator/developers/${aliceUser.id}/revoke`,'POST',{reason:'연락 정보 보완'});
       assert.deepEqual(await alice.ok<DeveloperProfileView>('/developer/profile'),{status:'revoked',reason:'연락 정보 보완'});
       assert.equal((await alice.ok<UserView>('/me')).developer,false);assert.equal((await state()).published,true);
       await bob.ok(`/app-sessions/${running.id}`);await bob.ok('/app-sessions','POST',{appId:app.id});
       await alice.ok('/developer/apps','POST',{name:'취소 뒤 등록'});
-      await upload(app.id,'5.0.0');
+      await upload(app.id);
       await alice.ok(`/developer/versions/${draft}/submit`,'POST',{});
       await alice.ok(`/developer/apps/${other.id}/publication`,'PUT',{published:false,revision:(await state(other.id)).revision});
       await alice.ok(`/developer/apps/${other.id}/publication`,'PUT',{published:true,revision:(await state(other.id)).revision});
@@ -277,7 +282,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       const application=await owner.ok<{id:string}>('/developer/applications','POST',{displayName:'운영자 개발자',email:'operator@example.test',description:'자기 검수 절차 시험'});
       await owner.ok(`/operator/developer-applications/${application.id}/decisions`,'POST',{decision:'approved',reason:'개인 도구 범위'});
       const own=await owner.ok<{id:string}>('/developer/apps','POST',{name:'운영자 자기 앱'});
-      const version=await owner.ok<{id:string}>(`/developer/apps/${own.id}/versions`,'POST',await bundle(own.id,'1.0.0'));
+      const sent=await sendVersion(owner,own.id);assert.equal(sent.status,200);const version=sent.data as {id:string};
       assert.equal((await owner.call(`/developer/versions/${version.id}/submit`,'POST',{})).status,409);
       await workOnce(db,cfg);await owner.ok(`/developer/versions/${version.id}/submit`,'POST',{});
       await owner.ok(`/operator/versions/${version.id}/decisions`,'POST',{decision:'approved',reason:'자기 앱 동일 검수'});

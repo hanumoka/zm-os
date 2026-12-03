@@ -31,7 +31,7 @@ export async function serveAssets(db: Database, cfg: Config): Promise<Server> {
         versionId = z.string().uuid().parse(parts[3]);
       const grant = parts[4] ?? "";
       const relative = decodeURIComponent(parts.slice(5).join("/"));
-      validatePath(relative);
+      validatePath(relative, { maxLength: cfg.gameLimits.pathLength });
       const session = await db.transaction((tx) => validSession(tx, sessionId));
       if (
         session.version_id !== versionId ||
@@ -78,6 +78,21 @@ export async function serveAssets(db: Database, cfg: Config): Promise<Server> {
         ".webp": "image/webp",
         ".wasm": "application/wasm",
         ".woff2": "font/woff2",
+        ".htm": "text/html; charset=utf-8",
+        ".mjs": "text/javascript; charset=utf-8",
+        ".txt": "text/plain; charset=utf-8",
+        ".xml": "application/xml",
+        ".avif": "image/avif",
+        ".ogg": "audio/ogg",
+        ".opus": "audio/ogg",
+        ".m4a": "audio/mp4",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".otf": "font/otf",
+        ".glb": "model/gltf-binary",
+        ".gltf": "model/gltf+json",
+        // Engine data (.pck, .data, .unityweb, .bin) and pre-compressed .gz/.br are served as
+        // opaque bytes without Content-Encoding.
       };
       res
         .type(

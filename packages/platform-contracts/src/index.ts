@@ -2,6 +2,7 @@ import { z } from "zod";
 export * from "./workspace.js";
 
 export const appTypeSchema = z.enum(["default", "developer"]);
+export const appCategories = ["productivity", "education", "tools", "games"] as const;
 export type AppType = z.infer<typeof appTypeSchema>;
 
 export const permissions = [
@@ -10,6 +11,31 @@ export const permissions = [
   "external-api",
   "cloud-storage",
 ] as const;
+/** Shared origin rules for manifests and game upload requests. */
+function checkApiOrigins(
+  v: { permissions: readonly string[]; apiOrigins: readonly string[] },
+  ctx: z.RefinementCtx,
+): void {
+  if (v.permissions.includes("external-api") !== v.apiOrigins.length > 0)
+    ctx.addIssue({
+      code: "custom",
+      message: "external-api 권한과 apiOrigins를 함께 선언하세요.",
+    });
+  for (const origin of v.apiOrigins) {
+    const url = new URL(origin);
+    if (
+      url.origin !== origin ||
+      url.username ||
+      url.password ||
+      !["https:", "http:"].includes(url.protocol)
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "apiOrigins에는 경로 없는 HTTP(S) origin만 허용합니다.",
+      });
+  }
+}
+/** Legacy app-platform manifest. The CLI project format still uses it; game uploads do not read it (DEC-0264). */
 export const manifestSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -17,7 +43,7 @@ export const manifestSchema = z
     version: z.string().regex(/^\d+\.\d+\.\d+$/),
     name: z.string().min(1).max(60),
     description: z.string().min(1).max(2000),
-    category: z.enum(["productivity", "education", "tools", "games"]),
+    category: z.enum(appCategories),
     entry: z.literal("index.html"),
     permissions: z
       .array(z.enum(permissions))
@@ -27,27 +53,67 @@ export const manifestSchema = z
     privacyNotice: z.string().min(1).max(2000),
   })
   .strict()
+  .superRefine(checkApiOrigins);
+/**
+ * Per-version run metadata. For game versions the server builds this record from the
+ * upload request (DEC-0264): `version` is the server-assigned number ("1", "2", …).
+ */
+export type AppManifest = z.infer<typeof manifestSchema>;
+
+/** The only required file in a game bundle; it must sit at the ZIP root (DEC-0264). */
+export const GAME_ENTRY = "index.html";
+const loopbackHosts = ["localhost", "127.0.0.1", "[::1]"];
+/** Game metadata sent with each new version (DEC-0264). The ZIP's manifest.json is never read. */
+export const gameVersionInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60).optional(),
+    description: z.string().trim().min(1).max(2000),
+    /** Existing store filter; not part of DEC-0264, kept optional so current filters keep working. */
+    category: z.enum(appCategories).default("games"),
+    permissions: z
+      .array(z.enum(permissions))
+      .max(4)
+      .refine((v) => new Set(v).size === v.length)
+      .default([]),
+    apiOrigins: z.array(z.string().url().max(200)).max(5).default([]),
+    privacyNotice: z.string().trim().max(2000).default(""),
+  })
+  .strict()
   .superRefine((v, ctx) => {
-    if (v.permissions.includes("external-api") !== v.apiOrigins.length > 0)
-      ctx.addIssue({
-        code: "custom",
-        message: "external-api 권한과 apiOrigins를 함께 선언하세요.",
-      });
+    checkApiOrigins(v, ctx);
     for (const origin of v.apiOrigins) {
       const url = new URL(origin);
       if (
-        url.origin !== origin ||
-        url.username ||
-        url.password ||
-        !["https:", "http:"].includes(url.protocol)
+        url.protocol !== "https:" &&
+        !(url.protocol === "http:" && loopbackHosts.includes(url.hostname))
       )
         ctx.addIssue({
           code: "custom",
-          message: "apiOrigins에는 경로 없는 HTTP(S) origin만 허용합니다.",
+          message:
+            "외부 서버 주소는 HTTPS여야 합니다. 시험 환경은 loopback HTTP만 허용합니다.",
         });
     }
   });
-export type AppManifest = z.infer<typeof manifestSchema>;
+export type GameVersionInput = z.input<typeof gameVersionInputSchema>;
+export type GameVersionMetadata = z.output<typeof gameVersionInputSchema>;
+/** Per-version game bundle limits. Values are operational settings (DEC-0263). */
+export interface GameBundleLimits {
+  /** Uploaded ZIP size in bytes. */
+  zipBytes: number;
+  /** Sum of uncompressed file sizes in bytes. */
+  expandedBytes: number;
+  /** Largest single uncompressed file in bytes. */
+  fileBytes: number;
+  /** Number of files (directories excluded). */
+  files: number;
+  /** Path length including the file name, in characters. */
+  pathLength: number;
+}
+export interface GameUploadTicket {
+  uploadId: string;
+  expiresAt: string;
+  limits: GameBundleLimits;
+}
 export type JsonValue =
   | null
   | boolean

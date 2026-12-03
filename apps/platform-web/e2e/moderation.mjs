@@ -74,7 +74,8 @@ try {
       {path:'manifest.json',data:Buffer.from(JSON.stringify(manifest))},
       {path:'index.html',data:Buffer.from(`<!doctype html><html lang="ko"><meta charset="utf-8"><title>${fixture.name}</title><h1>${fixture.name}</h1><p>${fixture.content}</p><p>검수 연습용 표본: 실제 외부 기능은 실행하지 않습니다.</p></html>`)},
     ]);
-    const version = await request(`/developer/apps/${app.id}/versions`,'POST',zip,200,true);
+    const ticket = await request(`/developer/apps/${app.id}/version-uploads`,'POST',{name:manifest.name,description:manifest.description,category:manifest.category,permissions:manifest.permissions,apiOrigins:manifest.apiOrigins,privacyNotice:manifest.privacyNotice});
+    const version = await request(`/developer/apps/${app.id}/version-uploads/${ticket.uploadId}`,'PUT',zip,200,true);
     await assert.doesNotReject(async()=>{
       for(let i=0;i<80;i++) {
         const list = await request(`/developer/apps/${app.id}/versions`);

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { TEST_LIMITS, type GameBundleLimits } from "@zm/platform-contracts";
 export interface Config {
   databaseUrl: string;
   files: string;
@@ -11,6 +12,8 @@ export interface Config {
   codeSeconds: number;
   statusSeconds: number;
   assetSecret: string;
+  /** Per-version game bundle limits. */
+  gameLimits: GameBundleLimits;
 }
 export function config(): Config {
   // No production deployment defaults: this entry point is explicitly a local trial.
@@ -36,5 +39,12 @@ export function config(): Config {
     codeSeconds: 60,
     statusSeconds: 86400,
     assetSecret: process.env.ZM_ASSET_SECRET,
+    gameLimits: {
+      zipBytes: TEST_LIMITS.zipBytes,
+      expandedBytes: TEST_LIMITS.expandedBytes,
+      fileBytes: TEST_LIMITS.expandedBytes,
+      files: TEST_LIMITS.files,
+      pathLength: 240,
+    },
   };
 }

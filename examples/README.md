@@ -29,7 +29,7 @@ pnpm --filter @zm/cli cli pack ../../my-zm-notes --out ../../my-zm-notes.zip
 2. 해당 앱의 서버 자격을 발급해 현재 셸의 `APP_ID`, `APP_SECRET` 환경변수로 설정한다. 저장소 파일·앱 번들에 넣지 않는다.
 3. Node.js 24에서 `node --experimental-strip-types examples/api-server/server.ts`를 실행한다. 개발자 서버는 4320 포트, 플랫폼 API는 4310 포트를 사용한다.
 4. CLI로 `api-client`를 build·pack한다. 로컬 HTTP 목적지가 있으므로 pack에 `--local-test`를 준다.
-5. ZIP 제출 → 검사 → 운영자 승인 → 소유 개발자 공개 → 사용자 동의 → 실행한다. 실행 앱의 서버 연결 후 메모를 저장한다.
+5. 게임 정보(설명·권한·외부 서버 주소)를 등록 화면에 적고 ZIP 제출 → 검사 → 운영자 승인 → 소유 개발자 공개 → 사용자 동의 → 실행한다. 실행 앱의 서버 연결 후 메모를 저장한다.
 6. 다른 사용자로 실행하여 메모가 섞이지 않는지 확인한다. 동의 철회나 긴급 중지 후 서버 요청은 거부되어야 한다.
 
 PKCE verifier와 앱 서버 자격은 외부 서버에만 있다. 브라우저에는 시도 ID·challenge와 앱 서버 세션만 전달한다. 서버는 매 메모 요청에서 플랫폼 introspection을 확인한 뒤 SQLite 작업을 시작한다. 이미 허용된 DB 작업은 이후 철회로 되돌리지 않는다. `admittedAt`은 그 구분을 시험하기 위한 응답이다.

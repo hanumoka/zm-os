@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import type {
-  AppSessionView,
-  DeveloperProfileView,
-  UserView,
+import {
+  permissions,
+  type AppSessionView,
+  type DeveloperProfileView,
+  type GameUploadTicket,
+  type UserView,
 } from "@zm/platform-contracts";
 import { api, errorMessage } from "./api";
 import { Empty, Field, FormSection, SectionTitle, Status } from "./components";
-import { appTypes } from "./types";
+import { appTypes, categories } from "./types";
 import type {
   AppVersion,
   DeletionRequest,
@@ -15,6 +17,14 @@ import type {
   RunAction,
 } from "./types";
 import { VersionPreview } from "./VersionPreview";
+const permissionLabels: Record<(typeof permissions)[number], string> = {
+  "local-storage": "이 기기에 게임 데이터 저장",
+  "cloud-storage": "zm-os 서버에 개인 데이터 저장",
+  "app-identity": "이 게임 전용 사용자 식별자",
+  "external-api": "외부 서버 이용 (아래에 주소 입력)",
+};
+/** Large game ZIPs can take a while; the default request timeout is for small JSON calls. */
+const UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
 interface Props {
   user: UserView | null;
   revision: number;
@@ -413,19 +423,75 @@ function ManagedAppEditor({
       </div>
       <h3>새 버전 제출</h3>
       <p>
-        앱 ID가 같은 웹 번들 ZIP을 올립니다. 검사 통과 후 검수를 요청하고,
-        승인된 버전을 직접 공개하세요.
+        맨 위에 index.html이 있는 게임 ZIP을 올립니다. 버전 번호는 서버가
+        붙입니다. 검사 통과 후 검수를 요청하고, 승인된 버전을 직접 공개하세요.
       </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (!file) return;
+          const form = e.currentTarget;
+          const values = new FormData(form);
+          const text = (name: string): string =>
+            String(values.get(name) ?? "").trim();
           void run(async () => {
-            await api(`/developer/apps/${app.id}/versions`, "POST", file);
+            const ticket = await api<GameUploadTicket>(
+              `/developer/apps/${app.id}/version-uploads`,
+              "POST",
+              {
+                description: text("description"),
+                category: text("category"),
+                permissions: values.getAll("permissions").map(String),
+                apiOrigins: text("apiOrigins").split(/\s+/).filter(Boolean),
+                privacyNotice: text("privacyNotice"),
+              },
+            );
+            if (file.size > ticket.limits.zipBytes)
+              throw new Error(
+                `ZIP이 올릴 수 있는 크기(${ticket.limits.zipBytes} bytes)를 넘습니다.`,
+              );
+            await api(
+              `/developer/apps/${app.id}/version-uploads/${ticket.uploadId}`,
+              "PUT",
+              file,
+              undefined,
+              UPLOAD_TIMEOUT_MS,
+            );
             setFile(null);
+            form.reset();
           }, "번들을 업로드했습니다. 검사 결과를 확인해 주세요.");
         }}
       >
+        <Field label="게임 설명">
+          <textarea name="description" required maxLength={2000} />
+        </Field>
+        <Field label="분류">
+          <select name="category" defaultValue="games">
+            {Object.entries(categories).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <fieldset>
+          <legend>게임이 쓰는 기능 (필요한 것만)</legend>
+          {permissions.map((permission) => (
+            <label key={permission}>
+              <input type="checkbox" name="permissions" value={permission} />
+              {permissionLabels[permission]}
+            </label>
+          ))}
+        </fieldset>
+        <Field
+          label="외부 서버 주소"
+          hint="외부 서버를 쓰는 게임만 https:// 주소를 한 줄에 하나씩 적습니다. 적은 주소에만 접속할 수 있습니다."
+        >
+          <textarea name="apiOrigins" maxLength={1200} />
+        </Field>
+        <Field label="개인정보 처리 안내 (선택)">
+          <textarea name="privacyNotice" maxLength={2000} />
+        </Field>
         <Field label="웹 번들 ZIP">
           <input
             type="file"

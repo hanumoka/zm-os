@@ -6,6 +6,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Extra public fields for the error response, e.g. the exceeded limit and file. */
+    readonly detail: Record<string, string> = {},
   ) {
     super(message);
   }

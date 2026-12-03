@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import pg,{type PoolClient} from 'pg';
 import { createZip } from '@zm/cli';
-import type { AppManifest,AppSessionView,UserView } from '@zm/platform-contracts';
+import type { AppSessionView,UserView } from '@zm/platform-contracts';
 import { Database } from '../src/db.js';
 import { workOnce } from '../src/worker.js';
 import { hash,secret } from '../src/common.js';
@@ -31,7 +31,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
   const admin=new pg.Pool({connectionString:local.DATABASE_URL});const databaseName=`zmtest_${randomBytes(5).toString('hex')}`;
   await admin.query(`CREATE DATABASE ${databaseName}`);const url=new URL(local.DATABASE_URL!);url.pathname=`/${databaseName}`;
   const files=await mkdtemp(join(tmpdir(),'zm-os-api-test-'));
-  const cfg:Config={databaseUrl:url.toString(),files,port:14410,assetPort:14411,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14411',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret()};
+  const cfg:Config={databaseUrl:url.toString(),files,port:14410,assetPort:14411,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14411',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:{zipBytes:5*1024*1024,expandedBytes:20*1024*1024,fileBytes:20*1024*1024,files:256,pathLength:240}};
   const db=new Database(cfg.databaseUrl);await db.migrate();
   const child=spawn(process.execPath,['--import','tsx','src/main.ts'],{cwd:new URL('..',import.meta.url),env:{...process.env,ZM_MODE:'local-test',ZM_TEST_AUTH:'1',DATABASE_URL:cfg.databaseUrl,ZM_FILES:files,PORT:String(cfg.port),ASSET_PORT:String(cfg.assetPort),WEB_ORIGIN:cfg.webOrigin,ASSET_ORIGIN:cfg.assetOrigin,ZM_ASSET_SECRET:cfg.assetSecret,GOOGLE_CLIENT_ID:'test-only-'+secret(),GOOGLE_CLIENT_SECRET:secret(),GITHUB_CLIENT_ID:'test-only-'+secret(),GITHUB_CLIENT_SECRET:secret()},stdio:['ignore','pipe','pipe'],windowsHide:true});
   let logs='';child.stdout.on('data',b=>{logs+=String(b);});child.stderr.on('data',b=>{logs+=String(b);});
@@ -63,8 +63,10 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.equal((await alice.ok<UserView>('/me')).developer,false);
       assert.equal((await guest.call('/developer/apps','POST',{name:'방문자 등록'})).status,401);
       const trial=await alice.ok<{id:string}>('/developer/apps','POST',{name:'승인 없는 등록'});
-      const version=await alice.ok<{id:string}>(`/developer/apps/${trial.id}/versions`,'POST',await bundle(trial.id));
-      assert.equal((await bob.call(`/developer/apps/${trial.id}/versions`,'POST',await bundle(trial.id,false,'1.0.1'))).status,403);
+      const version=await upload(alice,trial.id);
+      assert.equal((await sendVersion(bob,trial.id)).status,403);
+      const ticket=await alice.ok<{uploadId:string}>(`/developer/apps/${trial.id}/version-uploads`,'POST',gameInput());
+      assert.equal((await bob.call(`/developer/apps/${trial.id}/version-uploads/${ticket.uploadId}`,'PUT',await bundle())).status,403);
       assert.ok(await workOnce(db,cfg));await alice.ok(`/developer/versions/${version.id}/submit`,'POST',{});
       assert.equal((await bob.call(`/developer/versions/${version.id}/submit`,'POST',{})).status,403);
       await alice.ok(`/developer/apps/${trial.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${trial.id}/closure-confirmations`,'POST',{reason:'참여 시험 정리'});
@@ -78,39 +80,75 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.equal((await alice.ok<UserView>('/me')).developer,true);
     });
     const memo=await alice.ok<{id:string}>('/developer/apps','POST',{name:'로컬 메모'}),external=await alice.ok<{id:string}>('/developer/apps','POST',{name:'외부 메모'});
-    async function bundle(appId:string,externalApi=false,version='1.0.0'):Promise<Buffer>{
-      const manifest:AppManifest={schemaVersion:1,appId,version,name:externalApi?'외부 메모':'로컬 메모',description:'시험 번들',category:'tools',entry:'index.html',permissions:externalApi?['local-storage','app-identity','external-api']:['local-storage'],apiOrigins:externalApi?['http://localhost:4320']:[],privacyNotice:'시험 범위 내에 저장합니다.'};
-      return createZip([{path:'manifest.json',data:Buffer.from(JSON.stringify(manifest))},{path:'index.html',data:Buffer.from('<!doctype html><title>시험</title><p>앱 자원</p>')},{path:'한글 폴더/시험 파일.JS',data:Buffer.from('globalThis.assetBoundary = "encoded-path";')}]);
+    function gameInput(externalApi=false,description='시험 번들'):Record<string,unknown>{
+      return {name:externalApi?'외부 메모':'로컬 메모',description,permissions:externalApi?['local-storage','app-identity','external-api']:['local-storage'],apiOrigins:externalApi?['http://localhost:4320']:[],privacyNotice:'시험 범위 내에 저장합니다.'};
     }
-    async function publish(appId:string,externalApi=false,version='1.0.0'):Promise<string>{
-      const zip=await bundle(appId,externalApi,version);
-      const result=await alice.ok<{id:string}>(`/developer/apps/${appId}/versions`,'POST',zip);assert.equal((await bob.call(`/developer/versions/${result.id}/submit`,'POST',{})).status,403);
+    async function bundle(extra:Array<{path:string;data:Buffer}>=[]):Promise<Buffer>{
+      return createZip([{path:'index.html',data:Buffer.from('<!doctype html><title>시험</title><p>앱 자원</p>')},{path:'한글 폴더/시험 파일.JS',data:Buffer.from('globalThis.assetBoundary = "encoded-path";')},...extra]);
+    }
+    /** DEC-0264 two-step upload: metadata as JSON for a ticket, then the ZIP to that ticket. */
+    async function sendVersion(client:Client,appId:string,input:Record<string,unknown>=gameInput(),zip?:Buffer):Promise<Result>{
+      const ticket=await client.call(`/developer/apps/${appId}/version-uploads`,'POST',input);
+      if(ticket.status!==200)return ticket;
+      return client.call(`/developer/apps/${appId}/version-uploads/${String(ticket.data.uploadId)}`,'PUT',zip??await bundle());
+    }
+    async function upload(client:Client,appId:string,input?:Record<string,unknown>,zip?:Buffer):Promise<{id:string;version:string}>{
+      const result=await sendVersion(client,appId,input,zip);assert.equal(result.status,200,JSON.stringify(result.data));return result.data as {id:string;version:string};
+    }
+    async function publish(appId:string,externalApi=false):Promise<string>{
+      const ticket=await alice.ok<{uploadId:string}>(`/developer/apps/${appId}/version-uploads`,'POST',gameInput(externalApi));
+      const result=await alice.ok<{id:string}>(`/developer/apps/${appId}/version-uploads/${ticket.uploadId}`,'PUT',await bundle());
+      const count=(await readdir(join(files,'uploads'))).length;assert.equal((await alice.call(`/developer/apps/${appId}/version-uploads/${ticket.uploadId}`,'PUT',await bundle())).status,404);
+      assert.equal((await readdir(join(files,'uploads'))).length,count);assert.deepEqual(await readdir(join(files,'incoming')),[]);assert.equal((await bob.call(`/developer/versions/${result.id}/submit`,'POST',{})).status,403);
       assert.equal((await alice.call(`/developer/apps/${appId}/releases`,'POST',{versionId:result.id,revision:0})).status,409);
       assert.ok(await workOnce(db,cfg));await alice.ok(`/developer/versions/${result.id}/submit`,'POST',{});
       await owner.ok(`/operator/versions/${result.id}/decisions`,'POST',{decision:'approved',reason:'시험 번들 확인'});
       const apps=await alice.ok<Array<{id:string;revision:number}>>('/developer/apps');const current=apps.find(a=>a.id===appId)!;
       assert.equal((await owner.call(`/developer/apps/${appId}/releases`,'POST',{versionId:result.id,revision:current.revision})).status,403);
       await alice.ok(`/developer/apps/${appId}/releases`,'POST',{versionId:result.id,revision:current.revision},{'idempotency-key':`release-${result.id}`});
-      const count=(await readdir(join(files,'uploads'))).length;assert.equal((await alice.call(`/developer/apps/${appId}/versions`,'POST',zip)).status,409);assert.equal((await readdir(join(files,'uploads'))).length,count);
       return result.id;
     }
     let memoVersion='';
-    await t.test('불변 번들 검사→검수→소유자 공개·중복 업로드 파일 누수 없음',async()=>{memoVersion=await publish(memo.id);await publish(external.id,true);assert.equal((await guest.ok<unknown[]>('/store/apps')).length,2);});
+    await t.test('불변 번들 검사→검수→소유자 공개·업로드 번호 재사용 거부와 파일 누수 없음',async()=>{memoVersion=await publish(memo.id);await publish(external.id,true);assert.equal((await guest.ok<unknown[]>('/store/apps')).length,2);});
+    await t.test('번들 형식: 맨 위 index.html만 필수·manifest.json 무시·서버 버전 번호·엔진 파일 허용 (DEC-0264)',async()=>{
+      const game=await alice.ok<{id:string}>('/developer/apps','POST',{name:'번들 형식 시험'});
+      const fake=Buffer.from(JSON.stringify({name:'파일 속 이름',version:'9.9.9',apiOrigins:['https://evil.example'],permissions:['external-api']}));
+      const first=await upload(alice,game.id,{...gameInput(),name:'등록 화면 이름'},await bundle([{path:'manifest.json',data:fake}]));
+      const second=await upload(alice,game.id,{description:'두 번째'},await createZip([{path:'index.html',data:Buffer.from('<!doctype html>')},{path:'index.pck',data:Buffer.from('godot')},{path:'Build/g.data',data:Buffer.from('unity')},{path:'Build/g.framework.js.gz',data:Buffer.from('gz')},{path:'music.ogg',data:Buffer.from('ogg')}]));
+      assert.deepEqual([first.version,second.version],['1','2']);
+      const stored=(await db.pool.query<{sequence:number;manifest:Record<string,unknown>}>('SELECT sequence,manifest FROM versions WHERE app_id=$1 ORDER BY sequence',[game.id])).rows;
+      assert.deepEqual(stored.map(row=>row.sequence),[1,2]);
+      assert.equal(stored[0]!.manifest.name,'등록 화면 이름');assert.deepEqual(stored[0]!.manifest.apiOrigins,[]);assert.deepEqual(stored[0]!.manifest.permissions,['local-storage']);
+      assert.equal(stored[1]!.manifest.name,'번들 형식 시험');assert.equal(stored[1]!.manifest.category,'games');
+      const nested=await sendVersion(alice,game.id,gameInput(),await createZip([{path:'my-game/index.html',data:Buffer.from('<!doctype html>')}]));
+      assert.equal(nested.status,400);assert.match(String(nested.data.message),/폴더 안의 파일을 골라 압축하세요/);
+      const missing=await sendVersion(alice,game.id,gameInput(),await createZip([{path:'main.html',data:Buffer.from('<!doctype html>')}]));
+      assert.equal(missing.status,400);assert.match(String(missing.data.message),/index\.html/);
+      assert.equal((await sendVersion(alice,game.id,{permissions:[]})).status,400);
+      assert.equal((await sendVersion(alice,game.id,{...gameInput(true),apiOrigins:['http://example.test']})).status,400);
+      assert.equal((await sendVersion(alice,game.id,{...gameInput(),apiOrigins:['https://api.example.test']})).status,400);
+      assert.equal((await alice.call(`/developer/apps/${game.id}/versions`,'POST',await bundle())).status,410);
+      const third=await upload(alice,game.id);assert.equal(third.version,'3');
+      while(await workOnce(db,cfg)){/* Prepare the queued versions of this test only. */}
+      const prepared=(await db.pool.query<{validation_status:string}>('SELECT validation_status FROM versions WHERE app_id=$1',[game.id])).rows;
+      assert.deepEqual(prepared.map(row=>row.validation_status),['passed','passed','passed']);
+      await alice.ok(`/developer/apps/${game.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${game.id}/closure-confirmations`,'POST',{reason:'형식 시험 정리'});
+    });
     await t.test('파일 기록 뒤 DB INSERT 실패 시 업로드 원문과 행을 함께 정리',async()=>{
       const before=(await readdir(join(files,'uploads'))).sort();
-      await db.pool.query("CREATE FUNCTION reject_trial_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.version='9.9.9' THEN PERFORM pg_sleep(1); RAISE EXCEPTION 'injected version insert failure'; END IF; RETURN NEW; END $$");
+      await db.pool.query("CREATE FUNCTION reject_trial_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.manifest->>'description'='DB 실패 주입' THEN PERFORM pg_sleep(1); RAISE EXCEPTION 'injected version insert failure'; END IF; RETURN NEW; END $$");
       await db.pool.query('CREATE TRIGGER reject_trial_version BEFORE INSERT ON versions FOR EACH ROW EXECUTE FUNCTION reject_trial_version()');
       try{
-        const response=alice.call(`/developer/apps/${memo.id}/versions`,'POST',await bundle(memo.id,false,'9.9.9'));
+        const response=sendVersion(alice,memo.id,gameInput(false,'DB 실패 주입'));
         let observedFile=false;
         for(let n=0;n<100;n++){if((await readdir(join(files,'uploads'))).some(name=>!before.includes(name))){observedFile=true;break;}await new Promise(resolve=>setTimeout(resolve,20));}
         assert.equal(observedFile,true,'DB 실패 전에 실제 업로드 파일 기록을 관찰해야 한다');
-        assert.equal((await response).status,500);assert.deepEqual((await readdir(join(files,'uploads'))).sort(),before);
-        assert.equal((await db.pool.query("SELECT count(*)::int AS count FROM versions WHERE version='9.9.9'")).rows[0]?.count,0);
+        assert.equal((await response).status,500);assert.deepEqual((await readdir(join(files,'uploads'))).sort(),before);assert.deepEqual(await readdir(join(files,'incoming')),[]);
+        assert.equal((await db.pool.query("SELECT count(*)::int AS count FROM versions WHERE manifest->>'description'='DB 실패 주입'")).rows[0]?.count,0);
       }finally{await db.pool.query('DROP TRIGGER reject_trial_version ON versions');await db.pool.query('DROP FUNCTION reject_trial_version()');}
     });
     await t.test('파일 준비 뒤 멈춘 worker의 lease 만료·재시도와 이전 revision 결과 차단',async()=>{
-      const version=await alice.ok<{id:string}>(`/developer/apps/${memo.id}/versions`,'POST',await bundle(memo.id,false,'2.0.0'));
+      const version=await upload(alice,memo.id);
       let reachedCommit:()=>void=()=>undefined,resumeCommit:()=>void=()=>undefined;
       const reached=new Promise<void>(resolve=>{reachedCommit=resolve;});const resume=new Promise<void>(resolve=>{resumeCommit=resolve;});
       class PausedDatabase extends Database {
@@ -135,7 +173,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
     let externalPreviewUserId='',externalLiveUserId='';
     await t.test('비공개 미리보기는 소유자·운영자와 검사 통과 판에 한정',async()=>{
       const draft=await alice.ok<{id:string}>('/developer/apps','POST',{name:'비공개 미리보기 시험'});
-      const version=await alice.ok<{id:string}>(`/developer/apps/${draft.id}/versions`,'POST',await bundle(draft.id));
+      const version=await upload(alice,draft.id);
       assert.equal((await alice.call('/preview-sessions','POST',{versionId:version.id,confirmed:true})).status,409);
       assert.equal((await bob.call('/preview-sessions','POST',{versionId:version.id,confirmed:true})).status,404);
       await workOnce(db,cfg);
@@ -156,6 +194,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.equal((await bob.call('/app-sessions','POST',{appId:memo.id})).status,409);await consent(bob,memo.id);await consent(bob,external.id);
       memoSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:memo.id});externalSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:external.id});
       assert.notEqual(memoSession.appUserId,externalSession.appUserId);assert.notEqual(memoSession.appUserId,bobUser.id);
+      assert.match((await fetch(externalSession.documentUrl)).headers.get('content-security-policy')??'',/connect-src http:\/\/localhost:4320;/);
       assert.equal((await alice.call(`/app-sessions/${memoSession.id}`)).status,403);
       const asset=await fetch(memoSession.documentUrl);assert.equal(asset.status,200);assert.match(asset.headers.get('content-security-policy')??'',/sandbox allow-scripts/);
       const encodedAsset=new URL('./'+encodeURIComponent('한글 폴더')+'/'+encodeURIComponent('시험 파일.JS'),memoSession.documentUrl);const script=await fetch(encodedAsset);assert.equal(script.status,200);assert.match(script.headers.get('content-type')??'',/^text\/javascript/);assert.equal(await script.text(),'globalThis.assetBoundary = "encoded-path";');
