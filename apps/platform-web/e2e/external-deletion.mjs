@@ -256,10 +256,25 @@ try {
   cli(["build", source, "--json"]);
   const bundle = path.join(temp, "app.zip");
   cli(["pack", source, "--out", bundle, "--local-test", "--json"]);
+  // DEC-0264: metadata comes from the upload request; manifest.json in the ZIP is an ordinary file.
+  const ticket = await request(
+    developer,
+    `/developer/apps/${appId}/version-uploads`,
+    "POST",
+    {
+      name: manifest.name,
+      description: manifest.description,
+      category: manifest.category,
+      permissions: manifest.permissions,
+      apiOrigins: manifest.apiOrigins,
+      privacyNotice: manifest.privacyNotice,
+      rightsConfirmed: true,
+    },
+  );
   const version = await request(
     developer,
-    `/developer/apps/${appId}/versions`,
-    "POST",
+    `/developer/apps/${appId}/version-uploads/${ticket.uploadId}`,
+    "PUT",
     await readFile(bundle),
   );
   await until(

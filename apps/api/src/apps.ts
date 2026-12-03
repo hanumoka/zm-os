@@ -57,11 +57,10 @@ export async function owned(
   db: PoolClient,
   id: string,
   a: Actor,
-  requireDeveloper = true,
 ): Promise<AppRow> {
+  // DEC-0180: any active member may own games; ownership is the only per-game gate here.
   const app = await requireApp(db, id);
   ensure(app.owner_id === a.id, 403, "OWNER_REQUIRED");
-  if (requireDeveloper) ensure(a.developer, 403, "DEVELOPER_REQUIRED");
   return app;
 }
 export async function currentVersion(

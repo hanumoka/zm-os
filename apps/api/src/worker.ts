@@ -1,10 +1,16 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, dirname } from "node:path";
-import { validateZip } from "@zm/cli";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { readGameBundle } from "@zm/cli";
 import { Database, one, audit } from "./db.js";
 import type { Config } from "./config.js";
-import { hash } from "./common.js";
+
+async function fileHash(file: string): Promise<string> {
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(file)) digest.update(chunk as Buffer);
+  return digest.digest("hex");
+}
 
 export async function workOnce(db: Database, cfg: Config): Promise<boolean> {
   const job = await db.transaction(async (tx) => {
@@ -37,14 +43,9 @@ export async function workOnce(db: Database, cfg: Config): Promise<boolean> {
   });
   if (job) {
     try {
-      const raw = await readFile(
-        join(cfg.files, "uploads", `${job.version_id}.zip`),
-      );
-      if (hash(raw) !== job.hash) throw new Error("번들 지문이 바뀌었습니다.");
-      const bundle = await validateZip(raw, {
-        expectedAppId: job.app_id,
-        allowLocalHttp: true,
-      });
+      const source = join(cfg.files, "uploads", `${job.version_id}.zip`);
+      if ((await fileHash(source)) !== job.hash)
+        throw new Error("번들 지문이 바뀌었습니다.");
       // Each lease writes to its own directory. Only its current revision can become authoritative.
       const directory = join(
         cfg.files,
@@ -52,11 +53,11 @@ export async function workOnce(db: Database, cfg: Config): Promise<boolean> {
         `${job.version_id}-${job.revision}`,
       );
       await mkdir(directory, { recursive: true });
-      for (const file of bundle.files) {
-        const target = join(directory, file.path);
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, file.data, { flag: "wx" });
-      }
+      // Same checks as the upload request, streamed straight to disk (DEC-0263, DEC-0264).
+      await readGameBundle(source, {
+        limits: cfg.gameLimits,
+        outputDirectory: directory,
+      });
       await db.transaction(async (tx) => {
         const owned = await one(
           tx,

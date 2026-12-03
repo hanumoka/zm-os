@@ -10,13 +10,43 @@ export interface BundleFile { path: string; data: Buffer }
 export interface BundleResult { manifest: AppManifest; files: BundleFile[]; hash: string }
 export interface BundleOptions { expectedAppId?: string; allowLocalHttp?: boolean }
 
-const extensions = new Set(['.html', '.js', '.css', '.wasm', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.ico', '.json', '.mp3', '.wav', '.woff', '.woff2', '.ttf']);
-export function validatePath(name: string): void {
-  if (!name || name.length > 240 || /[\\:%]/.test(name) || [...name].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) || name.startsWith('/') || name.normalize('NFC') !== name) throw new Error('안전하지 않은 번들 경로입니다.');
+/**
+ * Allowed file types: web pages, scripts, images, audio, fonts and web game engine output
+ * (Godot `.pck`, Unity `.data`/`.unityweb`, compressed `.gz`/`.br`). Executables stay rejected
+ * because they are never on this list (DEC-0264). Not yet verified with real engine builds.
+ */
+export const BUNDLE_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.html', '.htm', '.js', '.mjs', '.css', '.json', '.txt', '.xml', '.wasm',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.ico', '.avif',
+  '.mp3', '.wav', '.ogg', '.m4a', '.opus', '.mp4', '.webm',
+  '.woff', '.woff2', '.ttf', '.otf',
+  '.pck', '.data', '.unityweb', '.bin', '.glb', '.gltf',
+  '.gz', '.br',
+]);
+const compressedExtensions = new Set(['.gz', '.br']);
+export const DEFAULT_MAX_PATH_LENGTH = 240;
+export interface PathOptions { maxLength?: number; directory?: boolean }
+
+/** Path safety rules shared by the CLI, the upload check and the asset server. */
+export function validatePath(name: string, options: PathOptions = {}): void {
+  const maxLength = options.maxLength ?? DEFAULT_MAX_PATH_LENGTH;
+  if (!name || name.length > maxLength) throw new Error(`경로가 ${maxLength}자를 넘거나 비어 있습니다.`);
+  if (/[\\:%]/.test(name) || [...name].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) || name.startsWith('/') || name.normalize('NFC') !== name) throw new Error('안전하지 않은 번들 경로입니다.');
   if (name.split('/').some(part => !part || part === '..' || part.startsWith('.') || /[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw new Error('안전하지 않은 번들 경로입니다.');
-  if (!extensions.has(path.posix.extname(name).toLowerCase())) throw new Error('허용하지 않는 번들 파일 형식입니다.');
+  if (options.directory) return;
+  const extension = path.posix.extname(name).toLowerCase();
+  if (!BUNDLE_EXTENSIONS.has(extension)) throw new Error('허용하지 않는 번들 파일 형식입니다.');
+  // `game.framework.js.gz` is fine; `tool.exe.gz` is an executable in disguise.
+  if (compressedExtensions.has(extension)) {
+    const inner = path.posix.extname(name.slice(0, -extension.length)).toLowerCase();
+    if (!BUNDLE_EXTENSIONS.has(inner) || compressedExtensions.has(inner)) throw new Error('허용하지 않는 번들 파일 형식입니다.');
+  }
   if (/(?:secret|credentials|private[-_]?key)/i.test(path.posix.basename(name))) throw new Error('비밀정보 파일로 의심되는 이름입니다.');
 }
+
+/** Contents that look like credentials. Applied to text files in every bundle. */
+export const SECRET_PATTERN = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}/;
+export const SECRET_SCANNED_EXTENSIONS: ReadonlySet<string> = new Set(['.js', '.mjs', '.html', '.htm', '.json']);
 
 function finish(files: BundleFile[], hash: string, options: BundleOptions): BundleResult {
   const manifestFile = files.find(file => file.path === 'manifest.json');
@@ -29,9 +59,9 @@ function finish(files: BundleFile[], hash: string, options: BundleOptions): Bund
     if (url.protocol !== 'https:' && !(options.allowLocalHttp && url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('API 서버는 HTTPS여야 합니다. 시험 모드는 loopback HTTP만 허용합니다.');
   }
   for (const file of files) {
-    if (['.js', '.html', '.json'].includes(path.posix.extname(file.path).toLowerCase())) {
+    if (SECRET_SCANNED_EXTENSIONS.has(path.posix.extname(file.path).toLowerCase())) {
       const content = file.data.toString('utf8');
-      if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}/.test(content)) throw new Error('번들에 비밀정보로 의심되는 값이 있습니다.');
+      if (SECRET_PATTERN.test(content)) throw new Error('번들에 비밀정보로 의심되는 값이 있습니다.');
     }
   }
   return { manifest, files, hash };
@@ -55,7 +85,7 @@ export async function validateZip(buffer: Buffer, options: BundleOptions = {}): 
       try {
         if (++count > TEST_LIMITS.files) throw new Error('번들 파일 수 한도를 초과했습니다.');
         if (entry.fileName.endsWith('/')) {
-          validatePath(entry.fileName + 'directory.json'); zip.readEntry(); return;
+          validatePath(entry.fileName.slice(0, -1), { directory: true }); zip.readEntry(); return;
         }
         validatePath(entry.fileName);
         const nameKey = entry.fileName.toLowerCase();
@@ -96,7 +126,7 @@ export async function collectDirectory(directory: string): Promise<BundleFile[]>
     for (const entry of await readdir(folder, { withFileTypes: true })) {
       const relative = prefix + entry.name;
       if (entry.isSymbolicLink()) throw new Error('심볼릭 링크는 번들에 포함할 수 없습니다.');
-      if (entry.isDirectory()) { validatePath(relative + '/directory.json'); await walk(path.join(folder, entry.name), relative + '/'); continue; }
+      if (entry.isDirectory()) { validatePath(relative, { directory: true }); await walk(path.join(folder, entry.name), relative + '/'); continue; }
       validatePath(relative);
       if (!entry.isFile()) throw new Error('일반 파일만 번들에 포함할 수 있습니다.');
       const absolute = path.join(folder, entry.name);

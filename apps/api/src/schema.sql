@@ -122,3 +122,24 @@ CREATE TABLE IF NOT EXISTS cloud_receipts (
  expires_at timestamptz NOT NULL DEFAULT now()+interval '24 hours',
  PRIMARY KEY(app_user_id,request_id)
 );
+
+-- DEC-0264 (zm-docs): game bundles need only a root index.html. Name, description, external
+-- origins and permissions come from the upload request and are kept per version in
+-- versions.manifest; the server numbers each game's versions 1, 2, 3...
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS sequence integer;
+CREATE UNIQUE INDEX IF NOT EXISTS versions_app_sequence ON versions(app_id,sequence) WHERE sequence IS NOT NULL;
+-- Step 1 of an upload: the owner sends metadata as JSON, then sends the ZIP to this single-use ticket.
+CREATE TABLE IF NOT EXISTS version_uploads (
+ id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id), user_id uuid NOT NULL REFERENCES users(id),
+ input jsonb NOT NULL, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS version_uploads_app ON version_uploads(app_id);
+
+-- DEC-0265 (zm-docs): every new game version carries the uploader's rights confirmation:
+-- who confirmed, when, and which wording version was shown. Rows keep their wording version.
+ALTER TABLE version_uploads ADD COLUMN IF NOT EXISTS rights_confirmed_by uuid REFERENCES users(id);
+ALTER TABLE version_uploads ADD COLUMN IF NOT EXISTS rights_confirmed_at timestamptz;
+ALTER TABLE version_uploads ADD COLUMN IF NOT EXISTS rights_text_version text;
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS rights_confirmed_by uuid REFERENCES users(id);
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS rights_confirmed_at timestamptz;
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS rights_text_version text;

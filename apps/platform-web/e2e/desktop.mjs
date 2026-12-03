@@ -103,7 +103,8 @@ async function main() {
         {path:'sdk.js',data:Buffer.from(sdkSource)},
         {path:'index.html',data:Buffer.from('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+name+'</title><h1>'+name+'</h1><label>입력 <input aria-label="입력"></label><script type="module">import {zm} from "./sdk.js";window.sdk=zm;window.documentMarker=crypto.randomUUID();window.sdkReady=zm.runtime.ready();</script></html>')},
       ]);
-      const version = await request('/developer/apps/' + app.id + '/versions','POST',bundle,200,true);
+      const ticket = await request('/developer/apps/' + app.id + '/version-uploads','POST',{name:manifest.name,description:manifest.description,category:manifest.category,permissions:manifest.permissions,apiOrigins:manifest.apiOrigins,privacyNotice:manifest.privacyNotice,rightsConfirmed:true});
+      const version = await request('/developer/apps/' + app.id + '/version-uploads/' + ticket.uploadId,'PUT',bundle,200,true);
       let valid = false;
       for(let i=0;i<100;i++) {
         const versions = await request('/developer/apps/' + app.id + '/versions');

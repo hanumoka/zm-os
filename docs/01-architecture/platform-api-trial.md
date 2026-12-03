@@ -1,5 +1,7 @@
 # 로컬 시험 API 계약
 
+2026-12-03 추가: 게임 올리기 규칙을 zm-docs [DEC-0180](https://github.com/hanumoka/zm-docs/blob/main/docs/governance/decisions/DEC-0180-zm-os-members-submit-games-without-creator-approval.md)·DEC-0263·DEC-0264·DEC-0265에 맞췄다. 게임 등록·버전 제출·공개에 개발자 승인이 필요하지 않다. 버전은 두 단계로 올린다. 크기 한도 오류는 413 `BUNDLE_LIMIT_EXCEEDED`이며 응답에 넘은 한도 `limit`(`zipBytes`·`expandedBytes`·`fileBytes`·`files`·`pathLength`)과 알 수 있으면 문제 파일 `file`을 함께 준다. 한도 값은 API 시작 때 `ZM_GAME_MAX_ZIP_BYTES`·`ZM_GAME_MAX_EXPANDED_BYTES`·`ZM_GAME_MAX_FILE_BYTES`·`ZM_GAME_MAX_FILES`·`ZM_GAME_MAX_PATH_LENGTH`로 바꿀 수 있고, 없으면 500 MB·500 MB·200 MB·1,000개·240자다.
+
 2026-11-05 추가: 개인 데이터의 SDK·HTTP 요청/응답·오류는 [개인 저장 계약](personal-storage.md#sdk와-http)을 따른다.
 
 대상: 웹·SDK·BE 구현 담당자. 소유자: 프로젝트 소유자. 검토일: 2026-11-02. ADR-0042의 구현 계약이며 운영 공개 판이 아니다.
@@ -43,7 +45,9 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | POST /operator/developers/:userId/revoke | `{reason}` |
 | GET /developer/apps | 본인 앱 객체[] |
 | POST /developer/apps | `{name}` → `{id,...}` |
-| POST /developer/apps/:id/versions | application/zip 원문 → 버전 객체. X-CSRF-Token 필수 |
+| POST /developer/apps/:id/version-uploads | `{description, name?, category?, permissions?, apiOrigins?, privacyNotice?, rightsConfirmed:true}` → `{uploadId, expiresAt, limits}`. 본인 게임만. `rightsConfirmed`가 `true`가 아니면 400 `RIGHTS_CONFIRMATION_REQUIRED`. 업로드 번호는 1시간·1회용 |
+| PUT /developer/apps/:id/version-uploads/:uploadId | application/zip 원문(스트리밍) → 버전 객체. 맨 위 `index.html`만 필수이며 `manifest.json`은 읽지 않는다. 버전 번호는 서버가 1, 2, 3… 순서로 붙인다. X-CSRF-Token 필수 |
+| POST /developer/apps/:id/versions | 410 `UPLOAD_FLOW_CHANGED`. 위 두 단계를 쓴다 |
 | GET /developer/apps/:id/versions | 버전 객체[] |
 | POST /developer/versions/:id/submit | 검증 통과한 판 제출 |
 | GET /operator/reviews | 검수 판 객체[] |

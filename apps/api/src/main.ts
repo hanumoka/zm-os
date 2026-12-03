@@ -5,6 +5,7 @@ import express from "express";
 import type { Request, Response } from "express";
 import { ZodError } from "zod";
 import { readFileSync, existsSync } from "node:fs";
+import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { Database } from "./db.js";
@@ -43,7 +44,7 @@ class ApiController {
       if (error instanceof ApiError)
         res
           .status(error.status)
-          .json({ code: error.code, message: error.message });
+          .json({ ...error.detail, code: error.code, message: error.message });
       else if (error instanceof ZodError)
         res
           .status(400)
@@ -103,10 +104,12 @@ app.use((req: Request, res: Response, next: () => void) => {
   }
   next();
 });
-app.use(express.raw({ type: "application/zip", limit: "5mb" }));
+// Game ZIPs are not parsed here: the upload route streams them to a file (DEC-0263).
 app.use(express.json({ limit: "96kb" }));
 app.use(express.urlencoded({ extended: false, limit: "4kb" }));
 await app.listen(cfg.port, "127.0.0.1");
+// Node's 5-minute default would cut off a 500 MB upload on a slow link.
+(app.getHttpServer() as Server).requestTimeout = 60 * 60 * 1000;
 const assets = await serveAssets(db, cfg);
 const mailbox = await serveTrialMailbox(cfg);
 console.info(

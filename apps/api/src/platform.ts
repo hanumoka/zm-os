@@ -1,11 +1,21 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, writeFile, unlink, readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdir, unlink, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { PoolClient } from "pg";
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { validateZip } from "@zm/cli";
-import { TEST_LIMITS, appTypeSchema } from "@zm/platform-contracts";
+import { GameBundleError, limitError, readGameBundle } from "@zm/cli";
+import {
+  appTypeSchema,
+  gameVersionInputSchema,
+  GAME_ENTRY,
+  RIGHTS_TEXT_VERSION,
+  type AppManifest,
+  type GameBundleLimits,
+  type GameUploadTicket,
+  type GameVersionMetadata,
+} from "@zm/platform-contracts";
 import { Database, one, audit } from "./db.js";
 import { readWorkspace, writeWorkspace } from "./workspace.js";
 import { EmailAuth, isEmailRoute } from "./email-auth.js";
@@ -40,8 +50,10 @@ import {
   nativeBinding,
   revokePendingIdentityProofs,
   type OAuthState,
+  type Actor,
 } from "./auth.js";
 import {
+  type AppRow,
   store,
   requireApp,
   owned,
@@ -68,6 +80,91 @@ const applicationSchema = z
   })
   .strict();
 const revisionSchema = z.number().int().nonnegative();
+/** How long an upload ticket accepts its ZIP. The ticket is single use. */
+const UPLOAD_TICKET_SECONDS = 3600;
+const uploadPathPattern =
+  /^\/developer\/apps\/[^/]+\/version-uploads\/[^/]+$/;
+/** Run metadata for a game version, built from the upload request (DEC-0264). */
+function gameManifest(
+  app: AppRow,
+  sequence: number,
+  input: Omit<GameVersionMetadata, "rightsConfirmed">,
+): AppManifest {
+  return {
+    schemaVersion: 1,
+    appId: app.id,
+    version: String(sequence),
+    name: input.name ?? app.name,
+    description: input.description,
+    category: input.category,
+    entry: GAME_ENTRY,
+    permissions: input.permissions,
+    apiOrigins: input.apiOrigins,
+    privacyNotice: input.privacyNotice,
+  };
+}
+/**
+ * Streams the request body to `file` without buffering it, stopping at the ZIP size limit.
+ * Returns the SHA-256 of the bytes written.
+ */
+function receiveFile(
+  req: Request,
+  file: string,
+  limits: GameBundleLimits,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const digest = createHash("sha256");
+    const out = createWriteStream(file, { flags: "wx" });
+    let bytes = 0;
+    let done = false;
+    const fail = (error: unknown): void => {
+      if (done) return;
+      done = true;
+      req.pause();
+      out.destroy();
+      reject(error);
+    };
+    req.on("data", (chunk: Buffer) => {
+      if (done) return;
+      bytes += chunk.length;
+      if (bytes > limits.zipBytes) {
+        fail(bundleError(limitError("zipBytes", limits)));
+        return;
+      }
+      digest.update(chunk);
+      if (!out.write(chunk)) {
+        req.pause();
+        out.once("drain", () => req.resume());
+      }
+    });
+    req.on("end", () => {
+      if (!done) out.end();
+    });
+    req.on("close", () => {
+      if (!req.complete)
+        fail(new ApiError(400, "UPLOAD_ABORTED", "업로드가 중간에 끊겼습니다."));
+    });
+    req.on("error", () =>
+      fail(new ApiError(400, "UPLOAD_ABORTED", "업로드가 중간에 끊겼습니다.")),
+    );
+    out.on("error", fail);
+    out.on("finish", () => {
+      if (done) return;
+      done = true;
+      resolve(digest.digest("hex"));
+    });
+  });
+}
+function bundleError(error: unknown): ApiError {
+  if (error instanceof GameBundleError)
+    return new ApiError(
+      error.code === "BUNDLE_LIMIT_EXCEEDED" ? 413 : 400,
+      error.code,
+      error.message,
+      { ...error.detail },
+    );
+  return new ApiError(400, "BUNDLE_INVALID", "번들 검사에 실패했습니다.");
+}
 export class Platform {
   constructor(
     readonly db: Database,
@@ -75,15 +172,122 @@ export class Platform {
   ) {}
   async handle(req: Request, res: Response): Promise<unknown> {
     const path = req.path.replace(/^\/v1/, "").replace(/\/$/, "") || "/";
-    const files: string[] = [];
     if (isEmailRoute(path)) return new EmailAuth(this.db,this.cfg).handle(req,res,path);
-    try {
-      return await this.db.transaction(async (db) =>
-        this.route(db, req, res, path, files),
+    // The ZIP is checked outside the shared transaction so a large upload never holds the DB lock.
+    if (req.method === "PUT" && uploadPathPattern.test(path))
+      return this.receiveBundle(req, res, path);
+    return this.db.transaction(async (db) => this.route(db, req, res, path));
+  }
+  /**
+   * Step 2 of a game version upload: the ZIP for a ticket made in step 1.
+   * 1) ticket check, 2) body to a private temp file, 3) bundle check, 4) numbered version row.
+   */
+  private async receiveBundle(
+    req: Request,
+    res: Response,
+    path: string,
+  ): Promise<unknown> {
+    const segments = path.split("/").filter(Boolean);
+    const appId = idSchema.parse(segments[2]);
+    const uploadId = idSchema.parse(segments[4]);
+    const limits = this.cfg.gameLimits;
+    // A refused body is never read to the end; closing the connection stops the sender.
+    res.set("Connection", "close");
+    const ticketFor = async (db: PoolClient): Promise<{ a: Actor; app: AppRow }> => {
+      const a = await actor(db, req);
+      const app = await owned(db, appId, a);
+      ensure(app.closure === "open", 409, "APP_CLOSING");
+      return { a, app };
+    };
+    await this.db.transaction(async (db) => {
+      const { a, app } = await ticketFor(db);
+      ensure(
+        await one(
+          db,
+          "SELECT 1 FROM version_uploads WHERE id=$1 AND app_id=$2 AND user_id=$3 AND expires_at>now()",
+          [uploadId, app.id, a.id],
+        ),
+        404,
+        "UPLOAD_NOT_FOUND",
+        "업로드 번호가 없거나 만료되었습니다. 게임 정보를 다시 보내 주세요.",
       );
+    });
+    ensure(req.is("application/zip"), 415, "ZIP_REQUIRED", "ZIP 파일을 보내 주세요.");
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > limits.zipBytes)
+      throw bundleError(limitError("zipBytes", limits));
+    const incoming = join(this.cfg.files, "incoming", `${randomUUID()}.zip`);
+    await mkdir(join(this.cfg.files, "incoming"), { recursive: true });
+    let stored = "";
+    try {
+      const digest = await receiveFile(req, incoming, limits);
+      await readGameBundle(incoming, { limits }).catch((error: unknown) => {
+        throw bundleError(error);
+      });
+      return await this.db.transaction(async (db) => {
+        const { a, app } = await ticketFor(db);
+        const ticket = await one<{
+          input: Omit<GameVersionMetadata, "rightsConfirmed">;
+          rights_confirmed_by: string;
+          rights_confirmed_at: Date;
+          rights_text_version: string;
+        }>(
+          db,
+          "DELETE FROM version_uploads WHERE id=$1 AND app_id=$2 AND user_id=$3 RETURNING input,rights_confirmed_by,rights_confirmed_at,rights_text_version",
+          [uploadId, app.id, a.id],
+        );
+        ensure(ticket, 409, "UPLOAD_CONSUMED", "이미 처리했거나 취소된 업로드입니다.");
+        ensure(
+          ticket.rights_confirmed_by && ticket.rights_text_version,
+          409,
+          "RIGHTS_CONFIRMATION_REQUIRED",
+          "권리 확인이 없는 업로드입니다. 게임 정보를 다시 보내 주세요.",
+        );
+        const next = await one<{ sequence: number }>(
+          db,
+          "SELECT COALESCE(MAX(sequence),0)+1 AS sequence FROM versions WHERE app_id=$1",
+          [app.id],
+        );
+        const sequence = next!.sequence;
+        const manifest = gameManifest(app, sequence, ticket.input);
+        const versionId = randomUUID();
+        await mkdir(join(this.cfg.files, "uploads"), { recursive: true });
+        stored = join(this.cfg.files, "uploads", `${versionId}.zip`);
+        await rename(incoming, stored);
+        await db.query(
+          "INSERT INTO versions(id,app_id,version,sequence,manifest,hash,consent_hash,rights_confirmed_by,rights_confirmed_at,rights_text_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          [
+            versionId,
+            app.id,
+            manifest.version,
+            sequence,
+            manifest,
+            digest,
+            fingerprint(manifest),
+            ticket.rights_confirmed_by,
+            ticket.rights_confirmed_at,
+            ticket.rights_text_version,
+          ],
+        );
+        await db.query("INSERT INTO bundle_jobs(id,version_id) VALUES($1,$2)", [
+          randomUUID(),
+          versionId,
+        ]);
+        await audit(db, a.id, "version.uploaded", versionId, {
+          hash: digest,
+          sequence,
+          rightsTextVersion: ticket.rights_text_version,
+        });
+        res.removeHeader("Connection");
+        return camel(
+          (await one(db, "SELECT * FROM versions WHERE id=$1", [versionId]))!,
+        );
+      });
     } catch (error) {
-      for (const file of files) await unlink(file).catch(() => undefined);
+      if (stored) await unlink(stored).catch(() => undefined);
       throw error;
+    } finally {
+      await unlink(incoming).catch(() => undefined);
     }
   }
   private async route(
@@ -91,7 +295,6 @@ export class Platform {
     req: Request,
     res: Response,
     path: string,
-    files: string[],
   ): Promise<unknown> {
     const method = req.method;
     const body: unknown = req.body;
@@ -915,7 +1118,6 @@ export class Platform {
         )
       ).rows.map(camel);
     if (method === "POST" && path === "/developer/apps") {
-      ensure(a.developer, 403, "DEVELOPER_REQUIRED");
       const data = z
         .object({ name: z.string().trim().min(1).max(60) })
         .strict()
@@ -934,7 +1136,7 @@ export class Platform {
       segments[1] === "apps" &&
       segments.length >= 4
     ) {
-      const app = await owned(db, at(2), a, false);
+      const app = await owned(db, at(2), a);
       if (segments[3] === "versions") {
         if (method === "GET")
           return (
@@ -943,63 +1145,46 @@ export class Platform {
               [app.id],
             )
           ).rows.map(camel);
-        if (method === "POST") {
-          ensure(a.developer, 403, "DEVELOPER_REQUIRED");
-          ensure(app.closure === "open", 409, "APP_CLOSING");
-          ensure(
-            Buffer.isBuffer(body) && body.length <= TEST_LIMITS.zipBytes,
-            413,
-            "ZIP_REQUIRED",
+        if (method === "POST")
+          throw new ApiError(
+            410,
+            "UPLOAD_FLOW_CHANGED",
+            "게임 정보를 먼저 보내 업로드 번호를 받은 뒤 ZIP을 올리세요.",
           );
-          const bundle = await validateZip(body, {
-            expectedAppId: app.id,
-            allowLocalHttp: true,
-          }).catch((error: unknown) => {
-            throw new ApiError(
-              400,
-              "BUNDLE_INVALID",
-              error instanceof Error ? error.message : "번들 검사 실패",
-            );
-          });
-          const versionId = randomUUID();
-          ensure(
-            !(await one(
-              db,
-              "SELECT 1 FROM versions WHERE app_id=$1 AND version=$2",
-              [app.id, bundle.manifest.version],
-            )),
-            409,
-            "DUPLICATE_VERSION",
-          );
-          await mkdir(join(this.cfg.files, "uploads"), { recursive: true });
-          const file = join(this.cfg.files, "uploads", `${versionId}.zip`);
-          files.push(file);
-          await writeFile(file, body, { flag: "wx" });
-          await db.query(
-            "INSERT INTO versions(id,app_id,version,manifest,hash,consent_hash) VALUES($1,$2,$3,$4,$5,$6)",
-            [
-              versionId,
-              app.id,
-              bundle.manifest.version,
-              bundle.manifest,
-              hash(body),
-              fingerprint(bundle.manifest),
-            ],
-          );
-          await db.query(
-            "INSERT INTO bundle_jobs(id,version_id) VALUES($1,$2)",
-            [randomUUID(), versionId],
-          );
-          await audit(db, a.id, "version.uploaded", versionId, {
-            hash: hash(body),
-          });
-          return camel(
-            (await one(db, "SELECT * FROM versions WHERE id=$1", [versionId]))!,
-          );
-        }
+      }
+      if (
+        method === "POST" &&
+        segments[3] === "version-uploads" &&
+        segments.length === 4
+      ) {
+        ensure(app.closure === "open", 409, "APP_CLOSING");
+        // DEC-0265: checked here for every client, whatever the screen did.
+        ensure(
+          typeof body === "object" &&
+            body !== null &&
+            (body as { rightsConfirmed?: unknown }).rightsConfirmed === true,
+          400,
+          "RIGHTS_CONFIRMATION_REQUIRED",
+          "게임과 그 안의 그림·소리·코드를 공개할 권리가 있는지 확인해 주세요.",
+        );
+        const { rightsConfirmed: _confirmed, ...input } =
+          gameVersionInputSchema.parse(body);
+        await db.query("DELETE FROM version_uploads WHERE expires_at<now()");
+        const id = randomUUID();
+        const expiresAt = new Date(Date.now() + UPLOAD_TICKET_SECONDS * 1000);
+        await db.query(
+          "INSERT INTO version_uploads(id,app_id,user_id,input,expires_at,rights_confirmed_by,rights_confirmed_at,rights_text_version) VALUES($1,$2,$3,$4,$5,$3,now(),$6)",
+          [id, app.id, a.id, input, expiresAt, RIGHTS_TEXT_VERSION],
+        );
+        await audit(db, a.id, "version.upload_prepared", id, { appId: app.id });
+        const ticket: GameUploadTicket = {
+          uploadId: id,
+          expiresAt: expiresAt.toISOString(),
+          limits: this.cfg.gameLimits,
+        };
+        return ticket;
       }
       if (method === "POST" && segments[3] === "releases") {
-        ensure(a.developer, 403, "DEVELOPER_REQUIRED");
         const data = z
           .object({ versionId: idSchema, revision: revisionSchema })
           .strict()
@@ -1059,7 +1244,6 @@ export class Platform {
           .parse(body);
         ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
         if (data.published) {
-          ensure(a.developer, 403, "DEVELOPER_REQUIRED");
           ensure(
             app.availability === "allowed" && app.closure === "open",
             409,
@@ -1084,7 +1268,6 @@ export class Platform {
         return { ok: true };
       }
       if (method === "POST" && segments[3] === "credentials") {
-        ensure(a.developer, 403, "DEVELOPER_REQUIRED");
         ensure(app.closure === "open", 409, "APP_CLOSING");
         const value = secret();
         await db.query(
@@ -1415,7 +1598,7 @@ export class Platform {
         [at(2)],
       );
       ensure(request, 404, "NOT_FOUND");
-      await owned(db, request.app_id, a, false);
+      await owned(db, request.app_id, a);
       await db.query(
         "UPDATE deletion_requests SET status=$1,note=$2 WHERE id=$3",
         [data.status, data.note, at(2)],

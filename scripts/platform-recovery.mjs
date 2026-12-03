@@ -225,7 +225,7 @@ export async function runRecovery() {
   const sourceFiles = join(workspace, 'source-files'); await mkdir(sourceFiles);
   const dbUrl = name => { const specific = new URL(config.DATABASE_URL); specific.pathname = `/${ownedDatabase(name)}`; return specific.toString(); };
   const assetSecret = randomBytes(32).toString('hex');
-  const cfg = (name, files) => ({ databaseUrl: dbUrl(name), files, port: 14510, assetPort: 14511, assetOrigin: 'http://127.0.0.1:14511', webOrigin: 'http://localhost:4300', testAuth: true, sessionSeconds: 3600, codeSeconds: 60, statusSeconds: 86400, assetSecret });
+  const cfg = (name, files) => ({ databaseUrl: dbUrl(name), files, port: 14510, assetPort: 14511, assetOrigin: 'http://127.0.0.1:14511', webOrigin: 'http://localhost:4300', testAuth: true, sessionSeconds: 3600, codeSeconds: 60, statusSeconds: 86400, assetSecret, gameLimits: { zipBytes: 5 * 1024 * 1024, expandedBytes: 20 * 1024 * 1024, fileBytes: 20 * 1024 * 1024, files: 256, pathLength: 240 } });
   const checks = [];
   const createdDatabases = new Set();
   let db, server, report;
@@ -241,7 +241,9 @@ export async function runRecovery() {
     for (const version of ['1.0.0', '2.0.0']) {
       const manifest = { schemaVersion: 1, appId: app.id, version, name: '복구 시험', description: '로컬 복구 검증', category: 'tools', entry: 'index.html', permissions: ['local-storage','cloud-storage'], apiOrigins: [], privacyNotice: '시험 기기와 서버에 개인 데이터를 저장합니다.' };
       const zip = await createZip([{ path: 'manifest.json', data: Buffer.from(JSON.stringify(manifest)) }, { path: 'index.html', data: Buffer.from(`<!doctype html><meta charset="utf-8"><title>복구 ${version}</title><p>fixture ${version}</p>`) }, { path: '한글 폴더/시험.JS', data: Buffer.from(`globalThis.recoveryVersion = '${version}';`) }]);
-      const submitted = await developer.ok(`/developer/apps/${app.id}/versions`, 'POST', zip); versions.push(submitted.id);
+      // DEC-0264: metadata comes from the upload request; manifest.json stays in the ZIP as an ordinary file.
+      const ticket = await developer.ok(`/developer/apps/${app.id}/version-uploads`, 'POST', { name: manifest.name, description: manifest.description, category: manifest.category, permissions: manifest.permissions, apiOrigins: manifest.apiOrigins, privacyNotice: manifest.privacyNotice, rightsConfirmed: true });
+      const submitted = await developer.ok(`/developer/apps/${app.id}/version-uploads/${ticket.uploadId}`, 'PUT', zip); versions.push(submitted.id);
       assert.equal(await workOnce(db, cfg(names.source, sourceFiles)), true);
       await developer.ok(`/developer/versions/${submitted.id}/submit`, 'POST', {});
       await owner.ok(`/operator/versions/${submitted.id}/decisions`, 'POST', { decision: 'approved', reason: '복구 fixture 검수' });

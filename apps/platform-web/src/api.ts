@@ -60,6 +60,7 @@ export async function api<T>(
   method = "GET",
   body?: unknown,
   secret?: string,
+  timeoutMs = 15000,
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (csrf && method !== "GET") headers["X-CSRF-Token"] = csrf;
@@ -77,7 +78,7 @@ export async function api<T>(
         : body instanceof File
           ? body
           : JSON.stringify(body),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
