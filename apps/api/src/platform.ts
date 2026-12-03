@@ -8,6 +8,7 @@ import { z } from "zod";
 import { GameBundleError, limitError, readGameBundle } from "@zm/cli";
 import {
   appTypeSchema,
+  checkCreatorName,
   gameVersionInputSchema,
   GAME_ENTRY,
   NO_PAYMENTS_OR_ADS_TEXT_VERSION,
@@ -96,6 +97,19 @@ type UploadInput = Omit<
   GameVersionMetadata,
   "rightsConfirmed" | "noPaymentsOrAdsConfirmed"
 >;
+/** Stores a member's public creator name after the DEC-0280 6 minimal rules. */
+async function setCreatorName(
+  db: PoolClient,
+  userId: string,
+  value: string,
+  source: "registration" | "account",
+): Promise<string> {
+  const checked = checkCreatorName(value);
+  if (!checked.ok) throw new ApiError(400, "CREATOR_NAME_INVALID", checked.message);
+  await db.query("UPDATE users SET creator_name=$1 WHERE id=$2", [checked.name, userId]);
+  await audit(db, userId, "user.creator_name_set", userId, { source });
+  return checked.name;
+}
 /** DEC-0252 operator setting as shown to operators and owners. */
 async function reviewSetting(db: PoolClient): Promise<GameReviewSettingView> {
   const row = await one<{ value: unknown; updated_at: Date }>(
@@ -785,6 +799,11 @@ export class Platform {
         z.object({ intent: z.literal("reauth") }).safeParse(body).success);
     const a = await actor(db, req, restrictedAllowed);
     if (method === "GET" && path === "/me") return userView(db, a);
+    if (method === "PUT" && path === "/me/creator-name") {
+      // DEC-0280 3: every game of this member shows the new name at once.
+      const data = z.object({ creatorName: z.string().max(400) }).strict().parse(body);
+      return { creatorName: await setCreatorName(db, a.id, data.creatorName, "account") };
+    }
     if (method === "GET" && path === "/me/workspace") return readWorkspace(db, a.id, req.query.expectedUserId);
     if (method === "PUT" && path === "/me/workspace") return writeWorkspace(db, a.id, body);
     if (method === "POST" && path === "/auth/native/prepare") {
@@ -1177,9 +1196,28 @@ export class Platform {
       ).rows.map(camel);
     if (method === "POST" && path === "/developer/apps") {
       const data = z
-        .object({ name: z.string().trim().min(1).max(60) })
+        .object({
+          name: z.string().trim().min(1).max(60),
+          creatorName: z.string().max(400).optional(),
+        })
         .strict()
         .parse(body);
+      // DEC-0280 1: the first game needs a creator name. A member who already has one keeps it;
+      // renaming is done on the account screen.
+      const member = await one<{ creator_name: string | null }>(
+        db,
+        "SELECT creator_name FROM users WHERE id=$1",
+        [a.id],
+      );
+      if (!member?.creator_name) {
+        ensure(
+          data.creatorName !== undefined,
+          400,
+          "CREATOR_NAME_REQUIRED",
+          "처음 게임을 올릴 때 제작자 이름이 필요합니다.",
+        );
+        await setCreatorName(db, a.id, data.creatorName, "registration");
+      }
       const id = randomUUID();
       await db.query("INSERT INTO apps(id,owner_id,name) VALUES($1,$2,$3)", [
         id,

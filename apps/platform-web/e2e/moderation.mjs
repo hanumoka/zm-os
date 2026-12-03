@@ -73,7 +73,7 @@ try {
   // DEC-0252: review starts off. The owner confirms no paid sale/ads on upload and publishes without approval.
   step = 'review-off:owner-publish';
   assert.equal((await request('/operator/settings/game-version-review')).enabled,false);
-  const draft = await request('/developer/apps','POST',{name:'검수 꺼짐 공개 표본'});
+  const draft = await request('/developer/apps','POST',{name:'검수 꺼짐 공개 표본',creatorName:'시험 제작자'});
   const draftInput = {description:'검수 꺼짐 상태에서 소유자가 직접 공개하는 표본입니다.',rightsConfirmed:true};
   await request(`/developer/apps/${draft.id}/version-uploads`,'POST',draftInput,400);
   const draftTicket = await request(`/developer/apps/${draft.id}/version-uploads`,'POST',{...draftInput,noPaymentsOrAdsConfirmed:true});
@@ -109,7 +109,7 @@ try {
   ];
   for (const [index, fixture] of fixtures.entries()) {
     step = `fixture-${index+1}:upload`;
-    const app = await request('/developer/apps','POST',{name:fixture.name});
+    const app = await request('/developer/apps','POST',{name:fixture.name,creatorName:'시험 제작자'});
     const manifest = {schemaVersion:1,appId:app.id,version:'1.0.0',name:fixture.name,description:fixture.content,category:'tools',entry:'index.html',permissions:[],apiOrigins:[],privacyNotice:'실제 광고·결제·기기 접근·외부 통신을 실행하지 않는 검수 연습용 표본입니다.'};
     const zip = await createZip([
       {path:'manifest.json',data:Buffer.from(JSON.stringify(manifest))},

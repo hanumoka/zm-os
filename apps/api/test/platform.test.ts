@@ -65,7 +65,19 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
     await t.test('개발자 승인 없이 정상 회원이 본인 게임 등록·버전 제출 (DEC-0180)',async()=>{
       assert.equal((await alice.ok<UserView>('/me')).developer,false);
       assert.equal((await guest.call('/developer/apps','POST',{name:'방문자 등록'})).status,401);
-      const trial=await alice.ok<{id:string}>('/developer/apps','POST',{name:'승인 없는 등록'});
+      // DEC-0280 1·5: not asked at signup; the first game needs a creator name.
+      assert.equal((await alice.ok<UserView>('/me')).creatorName,null);
+      const noName=await alice.call('/developer/apps','POST',{name:'이름 없는 등록'});assert.equal(noName.status,400);assert.equal(noName.data.code,'CREATOR_NAME_REQUIRED');
+      for(const creatorName of ['','   ','가'.repeat(41),'줄\n바꿈','제어\u0007문자','방향\u202E뒤집기']){
+        const refused=await alice.call('/developer/apps','POST',{name:'규칙 위반 등록',creatorName});assert.equal(refused.status,400,JSON.stringify(creatorName));assert.equal(refused.data.code,'CREATOR_NAME_INVALID');
+      }
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM apps WHERE owner_id=$1",[aliceUser.id])).rows[0]?.n,0,'거부된 등록은 게임을 만들지 않는다');
+      const trial=await alice.ok<{id:string}>('/developer/apps','POST',{name:'승인 없는 등록',creatorName:'  앨리스 공방 🎮 '+'가'.repeat(31)+'  '});
+      assert.equal((await alice.ok<UserView>('/me')).creatorName,'앨리스 공방 🎮 '+'가'.repeat(31),'앞뒤 공백을 지우고 40자까지 받는다');
+      const secondGame=await alice.ok<{id:string}>('/developer/apps','POST',{name:'두 번째 등록',creatorName:'무시되는 이름'});
+      await alice.ok(`/developer/apps/${secondGame.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${secondGame.id}/closure-confirmations`,'POST',{reason:'두 번째 등록 정리'});
+      assert.equal((await alice.ok<UserView>('/me')).creatorName,'앨리스 공방 🎮 '+'가'.repeat(31),'이미 있으면 등록에서 바꾸지 않는다');
+      await alice.ok('/me/creator-name','PUT',{creatorName:'앨리스'});
       const version=await upload(alice,trial.id);
       assert.equal((await sendVersion(bob,trial.id)).status,403);
       const ticket=await alice.ok<{uploadId:string}>(`/developer/apps/${trial.id}/version-uploads`,'POST',gameInput());
@@ -265,14 +277,22 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       const hidden=await unavailableBody(older.id);assert.deepEqual(hidden,{code:'GAME_UNAVAILABLE',message:'이용할 수 없는 게임입니다.'});
       await alice.ok(`/developer/apps/${older.id}/releases`,'POST',{versionId:older.version,revision:await revision(older.id)});
       await alice.ok(`/developer/apps/${newer.id}/releases`,'POST',{versionId:newer.version,revision:await revision(newer.id)});
-      type Summary={id:string;name:string;version:string;publishedAt:string};
+      type Summary={id:string;name:string;version:string;publishedAt:string;creatorName:string|null};
       const listed=async(q=''):Promise<string[]>=>(await guest.ok<Summary[]>(`/games?${new URLSearchParams({q})}`)).map(item=>item.id).filter(id=>[older.id,newer.id].includes(id));
       // 1) Non-members read the list; newest publication first; only public fields.
       assert.deepEqual(await listed(),[newer.id,older.id]);
       const all=await guest.ok<Summary[]>('/games');
-      for(const item of all)assert.deepEqual(Object.keys(item).sort(),['id','name','publishedAt','version']);
+      for(const item of all)assert.deepEqual(Object.keys(item).sort(),['creatorName','id','name','publishedAt','version']);
       const page=await guest.ok<Record<string,unknown>>(`/games/${older.id}`);
-      assert.deepEqual(Object.keys(page).sort(),['description','id','name','publishedAt','version']);
+      assert.deepEqual(Object.keys(page).sort(),['creatorName','description','id','name','publishedAt','version']);
+      // DEC-0280 3·4: non-members see the creator name; a rename shows on every game of the member.
+      assert.equal(page.creatorName,'앨리스');assert.ok(all.filter(item=>[older.id,newer.id].includes(item.id)).every(item=>item.creatorName==='앨리스'));
+      assert.equal((await guest.call('/me/creator-name','PUT',{creatorName:'방문자'})).status,401);
+      const badRename=await alice.call('/me/creator-name','PUT',{creatorName:' '});assert.equal(badRename.status,400);assert.equal(badRename.data.code,'CREATOR_NAME_INVALID');
+      assert.equal((await alice.ok<{creatorName:string}>('/me/creator-name','PUT',{creatorName:' 새 이름 공방 '})).creatorName,'새 이름 공방');
+      assert.deepEqual((await guest.ok<Summary[]>('/games')).filter(item=>[older.id,newer.id].includes(item.id)).map(item=>item.creatorName),['새 이름 공방','새 이름 공방']);
+      assert.equal((await guest.ok<{creatorName:string}>(`/games/${older.id}`)).creatorName,'새 이름 공방');
+      await alice.ok('/me/creator-name','PUT',{creatorName:'앨리스'});
       assert.equal(page.name,'목록 시험 가');assert.equal(page.version,'1');assert.equal(page.description,'설명 속 낱말 zzdesc');
       // 2) Name search only: a word that is only in the description finds nothing.
       assert.deepEqual(await listed('시험 가'),[older.id]);assert.deepEqual(await listed('목록 시험'),[newer.id,older.id]);assert.deepEqual(await listed('zzdesc'),[]);

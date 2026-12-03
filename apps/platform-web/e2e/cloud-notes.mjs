@@ -33,7 +33,7 @@ async function expectNote(client,value){for(let i=0;i<100;i++){if(await client.f
 try{
   const owner=await client('owner'),a=await client('alice'),b=await client('alice'),other=await client('bob');
   if(!owner.me.developer){const app=await owner.request('/developer/applications','POST',{displayName:'서버 메모 검증',email:'cloud@example.test',description:'영속성 시험'});await owner.request('/operator/developer-applications/'+app.id+'/decisions','POST',{decision:'approved',reason:'독립 시험'});}
-  const app=await owner.request('/developer/apps','POST',{name:'나의 메모'});
+  const app=await owner.request('/developer/apps','POST',{name:'나의 메모',creatorName:'시험 제작자'});
   const dist=await buildProject(join(root,'examples/local-notes'));
   const files=await collectDirectory(dist);const manifest=JSON.parse(await readFile(join(dist,'manifest.json'),'utf8'));manifest.appId=app.id;
   files.find(f=>f.path==='manifest.json').data=Buffer.from(JSON.stringify(manifest));

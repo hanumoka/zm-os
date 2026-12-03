@@ -213,7 +213,7 @@ try {
   await approve(developer, name);
   await approve(stranger, `${name} 다른 개발자`);
   userId = (await me(user)).id;
-  const app = await request(developer, "/developer/apps", "POST", { name });
+  const app = await request(developer, "/developer/apps", "POST", { name, creatorName: "시험 제작자" });
   appId = app.id;
   const credential = await request(
     developer,

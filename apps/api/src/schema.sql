@@ -172,3 +172,7 @@ UPDATE apps a SET published_at=COALESCE((SELECT max(e.created_at) FROM audit_eve
  WHERE e.target_id=a.id::text AND e.action IN ('app.released','app.publication')),now())
  WHERE a.published AND a.published_at IS NULL;
 CREATE INDEX IF NOT EXISTS apps_published_at ON apps(published_at DESC) WHERE published;
+
+-- DEC-0280 (zm-docs): one public creator name per member, asked when the member registers a first
+-- game, changed on the account screen. Not asked at signup; NULL until then.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS creator_name text;

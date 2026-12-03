@@ -96,7 +96,7 @@ async function main() {
     const apps = [];
     for (const name of ['창 시험 A','창 시험 B']) {
       step = 'publish-' + name;
-      const app = await request('/developer/apps','POST',{name});
+      const app = await request('/developer/apps','POST',{name,creatorName:'시험 제작자'});
       const manifest = {schemaVersion:1,appId:app.id,version:'1.0.0',name,description:'다중 창 수명 검증',category:'tools',entry:'index.html',permissions:['local-storage','app-identity'],apiOrigins:[],privacyNotice:'시험 입력을 앱별 기기 저장소에 저장하며 외부로 보내지 않습니다.'};
       const bundle = await createZip([
         {path:'manifest.json',data:Buffer.from(JSON.stringify(manifest))},

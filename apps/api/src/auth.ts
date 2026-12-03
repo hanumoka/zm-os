@@ -104,6 +104,9 @@ export async function userView(db: PoolClient, a: Actor): Promise<object> {
     providers,
     csrf: a.csrf,
     requiresReauth: a.restricted,
+    creatorName:
+      (await one<{ creator_name: string | null }>(db, "SELECT creator_name FROM users WHERE id=$1", [a.id]))
+        ?.creator_name ?? null,
   };
 }
 export async function issueSession(

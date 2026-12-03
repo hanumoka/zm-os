@@ -205,11 +205,16 @@ interface PublicGameRow {
   id: string;
   manifest: AppManifest;
   published_at: Date | null;
+  creator_name: string | null;
 }
+/** Columns for PublicGameRow; the creator name is read live, so a rename shows everywhere (DEC-0280 3). */
+const PUBLIC_GAME_COLUMNS =
+  "a.id,v.manifest,a.published_at,u.creator_name FROM apps a JOIN versions v ON v.id=a.current_version_id JOIN users u ON u.id=a.owner_id";
 function publicSummary(row: PublicGameRow): PublicGameSummary {
   return {
     id: row.id,
     name: row.manifest.name,
+    creatorName: row.creator_name,
     version: row.manifest.version,
     publishedAt: (row.published_at ?? new Date(0)).toISOString(),
   };
@@ -223,7 +228,7 @@ export async function publicGames(
   q: string,
 ): Promise<PublicGameSummary[]> {
   const rows = await db.query<PublicGameRow>(
-    `SELECT a.id,v.manifest,a.published_at FROM apps a JOIN versions v ON v.id=a.current_version_id
+    `SELECT ${PUBLIC_GAME_COLUMNS}
      WHERE ${PUBLIC_GAME_SQL} AND ($1='' OR strpos(lower(v.manifest->>'name'),lower($1))>0)
      ORDER BY a.published_at DESC NULLS LAST,a.id LIMIT 200`,
     [q.trim().slice(0, 100)],
@@ -242,8 +247,7 @@ export async function publicGame(
   const row = parsed.success
     ? await one<PublicGameRow>(
         db,
-        `SELECT a.id,v.manifest,a.published_at FROM apps a JOIN versions v ON v.id=a.current_version_id
-         WHERE a.id=$1 AND ${PUBLIC_GAME_SQL}`,
+        `SELECT ${PUBLIC_GAME_COLUMNS} WHERE a.id=$1 AND ${PUBLIC_GAME_SQL}`,
         [parsed.data],
       )
     : undefined;
