@@ -109,3 +109,31 @@ describe('game bundle limits (DEC-0263)', () => {
     expect(error.detail).toEqual({ limit: 'zipBytes' });
   });
 });
+
+describe('macOS Finder ZIP metadata (DEC-0275)', () => {
+  it('skips __MACOSX/ and .DS_Store instead of rejecting, and does not extract them', async () => {
+    const output = path.join(folder, `mac-${++count}`);
+    const file = await zip([
+      { path: 'index.html', data: html },
+      { path: 'js/game.js', data: Buffer.from('1') },
+      { path: '.DS_Store', data: Buffer.from('ds') },
+      { path: 'js/.DS_Store', data: Buffer.from('ds') },
+      { path: '__MACOSX/' },
+      { path: '__MACOSX/._index.html', data: Buffer.from('fork') },
+      { path: '__MACOSX/js/._game.js', data: Buffer.from('fork') },
+    ]);
+    const result = await readGameBundle(file, { limits, outputDirectory: output });
+    expect(result.files.map(entry => entry.path).sort()).toEqual(['index.html', 'js/game.js']);
+    expect((await readdir(output)).sort()).toEqual(['index.html', 'js']);
+    expect(await readdir(path.join(output, 'js'))).toEqual(['game.js']);
+  });
+  it('does not count skipped metadata toward the file limit', async () => {
+    const extra = Array.from({ length: limits.files + 2 }, (_, i) => ({ path: `__MACOSX/._f${i}`, data: Buffer.from('m') }));
+    await expect(readGameBundle(await zip([{ path: 'index.html', data: html }, ...extra]), { limits })).resolves.toBeTruthy();
+  });
+  it('still rejects other hidden files and a folder merely named like the metadata', async () => {
+    expect((await rejection(await zip([{ path: 'index.html', data: html }, { path: '.env.js' }]))).code).toBe('BUNDLE_INVALID');
+    expect((await rejection(await zip([{ path: 'index.html', data: html }, { path: 'js/.secret.js' }]))).code).toBe('BUNDLE_INVALID');
+    expect((await rejection(await zip([{ path: 'index.html', data: html }, { path: 'a/__MACOSX/.x.js' }]))).code).toBe('BUNDLE_INVALID');
+  });
+});
