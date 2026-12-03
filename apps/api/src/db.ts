@@ -29,8 +29,22 @@ export class Database {
       client.release();
     }
   }
+  /**
+   * Resolves only after every pooled connection has closed. `pool.end()` alone resolves once the
+   * clients are taken out of the pool, while their sockets are still closing; a backend terminated
+   * in that window (a test's `DROP DATABASE ... WITH (FORCE)`) sends a FATAL error that the pool,
+   * having no `error` listener, raises as an uncaught exception.
+   */
   async close(): Promise<void> {
+    let open = this.pool.totalCount;
+    const closed = new Promise<void>((resolve) => {
+      if (open === 0) resolve();
+      this.pool.on("remove", () => {
+        if (--open === 0) resolve();
+      });
+    });
     await this.pool.end();
+    await closed;
   }
 }
 export async function one<T extends QueryResultRow>(
