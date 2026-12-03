@@ -105,10 +105,12 @@ test('개인 서버 저장: 실제 PostgreSQL·HTTP의 계정 격리·영속성�
       const list=await a.cloud<{keys:string[];nextCursor:string}>(sa,'cloud.list',{limit:2});assert.deepEqual(list.keys,['a-key','b-key']);
       assert.deepEqual((await a.cloud<{keys:string[]}>(sa,'cloud.list',{cursor:list.nextCursor})).keys,['c-key']);
     });
-    await t.test('일반 중지의 기존 실행은 유지·동의 철회는 재시도도 차단·목록 제거는 보존',async()=>{
-      await db.pool.query("UPDATE apps SET availability='normal_suspended' WHERE id=$1",[main.id]);
-      assert.ok(await a.cloud(sa,'cloud.get',{key:'a-key'}));
+    await t.test('운영자 중지 상태면 저장 차단·동의 철회는 재시도도 차단·목록 제거는 보존',async()=>{
+      // DEC-0253: the stop state alone refuses the session (the API also revokes it when stopping).
+      await db.pool.query("UPDATE apps SET availability='stopped' WHERE id=$1",[main.id]);
+      assert.equal((await a.call('/app-sessions/'+sa.id+'/cloud',{method:'cloud.get',params:{key:'a-key'}})).status,403);
       await db.pool.query("UPDATE apps SET availability='allowed' WHERE id=$1",[main.id]);
+      assert.ok(await a.cloud(sa,'cloud.get',{key:'a-key'}));
       await a.ok('/me/apps/'+main.id,undefined,'DELETE');assert.ok((await a.cloud(sa,'cloud.get',{key:'a-key'})).exists);
       await a.ok('/me/app-consents/'+main.id,undefined,'DELETE');
       assert.equal((await a.call('/app-sessions/'+sa.id+'/cloud',{method:'cloud.get',params:{key:'a-key'}})).status,403);
@@ -131,8 +133,8 @@ test('개인 서버 저장: 실제 PostgreSQL·HTTP의 계정 격리·영속성�
       await owner.ok('/me/apps/'+main.id+'/cloud-clear',{confirmed:true,expectedUserId:owner.userId,isPreview:true});
       assert.deepEqual((await a.cloud(sa,'cloud.get',{key:'note'})).value,{text:'유지'});
     });
-    await t.test('긴급 중지와 계정 정지는 저장 차단·탈퇴 작업은 본문·결과 기록을 삭제',async()=>{
-      await db.pool.query("UPDATE apps SET availability='emergency_suspended' WHERE id=$1",[main.id]);
+    await t.test('운영자 중지와 계정 정지는 저장 차단·탈퇴 작업은 본문·결과 기록을 삭제',async()=>{
+      await db.pool.query("UPDATE apps SET availability='stopped' WHERE id=$1",[main.id]);
       assert.equal((await a.call('/app-sessions/'+sa.id+'/cloud',{method:'cloud.get',params:{key:'note'}})).status,403);
       await db.pool.query("UPDATE apps SET availability='allowed' WHERE id=$1",[main.id]);
       await db.pool.query("UPDATE users SET status='suspended' WHERE id=$1",[a.userId]);

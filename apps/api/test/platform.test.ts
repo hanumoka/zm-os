@@ -239,7 +239,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       const second=await upload(alice,game.id);assert.ok(await workOnce(db,cfg));
       assert.equal((await appState()).current_version_id,first.id);assert.equal((await guest.ok<{version:string}>(`/store/apps/${game.id}`)).version,'1');
       // 6) Operator stop still blocks publication.
-      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'normal_suspended',reason:'공개 차단 확인',revision:(await appState()).revision});
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'stopped',reason:'공개 차단 확인',revision:(await appState()).revision});
       const stopped=await release(alice,second.id,(await appState()).revision);assert.equal(stopped.status,409);assert.equal(stopped.data.code,'PUBLICATION_BLOCKED');
       await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'allowed',reason:'차단 해제',revision:(await appState()).revision});
       // 7) Review on: a version needs approval; a version uploaded without the confirmation is accepted.
@@ -305,7 +305,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       await alice.ok(`/developer/apps/${older.id}/publication`,'PUT',{published:true,revision:await revision(older.id)});
       assert.deepEqual(await listed(),[older.id,newer.id]);
       // 4) Operator stop, missing, malformed and closed games all get the same answer and stay out of the list.
-      await owner.ok(`/operator/apps/${newer.id}/availability`,'PUT',{status:'normal_suspended',reason:'목록 숨김 확인',revision:await revision(newer.id)});
+      await owner.ok(`/operator/apps/${newer.id}/availability`,'PUT',{status:'stopped',reason:'목록 숨김 확인',revision:await revision(newer.id)});
       assert.deepEqual(await listed(),[older.id]);assert.deepEqual(await listed('목록 시험 나'),[]);
       for(const id of [newer.id,'00000000-0000-4000-8000-000000000000','not-a-game'])assert.deepEqual(await unavailableBody(id),hidden);
       // 5) Reading the page grants nothing: a non-member cannot start a play.
@@ -364,7 +364,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.deepEqual(audit,[[false,null],[true,v1.id],[false,null],[true,v2.id]]);
       // 8) Operator stop and owner unpublish are separate: the owner may unpublish a stopped game, may not
       // publish it again while stopped, sees the reason, and lifting the stop keeps the owner's unpublish (DEC-0257 7, DEC-0255).
-      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'normal_suspended',reason:'관리 시험 중지 사유',revision:await revision()});
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'stopped',reason:'관리 시험 중지 사유',revision:await revision()});
       type Managed={id:string;availability:string;published:boolean;stopReason:string|null};
       assert.equal((await alice.ok<Managed[]>('/developer/apps')).find(item=>item.id===game.id)?.stopReason,'관리 시험 중지 사유');
       assert.equal((await bob.ok<Managed[]>('/developer/apps')).some(item=>item.id===game.id),false);
@@ -385,11 +385,11 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       const v1=await upload(alice,game.id,{...gameInput(),name:'삭제 시험'});assert.ok(await workOnce(db,cfg));
       const v2=await upload(alice,game.id,{...gameInput(),name:'삭제 시험'});assert.ok(await workOnce(db,cfg));
       await alice.ok(`/developer/apps/${game.id}/releases`,'POST',{versionId:v1.id,revision:await revision()});
+      // An operator stop record that the deletion must keep (DEC-0258 7). The stop ends earlier plays, so the play starts after it.
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'stopped',reason:'삭제 전 중지',revision:await revision()});
+      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'allowed',reason:'삭제 전 해제',revision:await revision()});
       await consent(bob,game.id);const running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:game.id});
       assert.equal((await fetch(running.documentUrl)).status,200);
-      // An operator stop record that the deletion must keep (DEC-0258 7).
-      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'normal_suspended',reason:'삭제 전 중지',revision:await revision()});
-      await owner.ok(`/operator/apps/${game.id}/availability`,'PUT',{status:'allowed',reason:'삭제 전 해제',revision:await revision()});
       const remove=(client:Client,data:unknown):Promise<Result>=>client.call(`/developer/apps/${game.id}`,'DELETE',data);
       // 1) Confirmation is required; non-owners, operators and visitors change nothing.
       assert.equal((await remove(alice,{revision:await revision()})).status,400);
@@ -425,7 +425,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
         [alice,`/developer/apps/${game.id}/info`,'PUT',{name:'되살리기',description:'x',revision:await revision()}],
         [alice,`/developer/apps/${game.id}/version-uploads`,'POST',gameInput()],
         [alice,`/developer/apps/${game.id}`,'DELETE',{confirmed:true,revision:await revision()}],
-        [owner,`/operator/apps/${game.id}/availability`,'PUT',{status:'normal_suspended',reason:'삭제 뒤 중지',revision:await revision()}],
+        [owner,`/operator/apps/${game.id}/availability`,'PUT',{status:'stopped',reason:'삭제 뒤 중지',revision:await revision()}],
       ] as Array<[Client,string,string,unknown]>)assert.equal((await client.call(path,method,data)).status,404,`${method} ${path}`);
       assert.equal((await guest.call(`/games/${game.id}`)).status,404);
       // 5) Cleanup starts without waiting: one job per version with its targets. A failed removal is
@@ -544,11 +544,118 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       externalSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:external.id});
     });
     async function appState(appId:string,status:string):Promise<void>{const all=await owner.ok<Array<{id:string;revision:number}>>('/operator/apps');await owner.ok(`/operator/apps/${appId}/availability`,'PUT',{status,reason:'정책 시험',revision:all.find(a=>a.id===appId)!.revision});}
-    await t.test('일반 중지/긴급 중지·내 앱 목록 유지·이전 실행 복구 금지',async()=>{
-      await appState(memo.id,'normal_suspended');await bob.ok(`/app-sessions/${memoSession!.id}`);assert.equal((await bob.call('/app-sessions','POST',{appId:memo.id})).status,403);
-      const mine=await bob.ok<Array<{id:string;available:boolean}>>('/me/apps');assert.equal(mine.find(a=>a.id===memo.id)?.available,false);
-      await appState(memo.id,'emergency_suspended');assert.equal((await bob.call(`/app-sessions/${memoSession!.id}`)).status,403);assert.equal((await fetch(memoSession!.documentUrl)).status,403);
-      await appState(memo.id,'allowed');assert.equal((await bob.call(`/app-sessions/${memoSession!.id}`)).status,403);
+    await t.test('운영자 게임 중지는 한 종류: 운영자만·사유 필수·새 실행과 먼저 플레이 거부·발급한 실행 권한 종료·공개 응답은 없는 게임과 같음·해제는 공개 조건 재확인 (DEC-0253·0254·0255·0259)',async()=>{
+      type Stop={status:string;reason?:string;revision:number};
+      const revision=async(id:string):Promise<number>=>(await db.pool.query<{revision:number}>('SELECT revision FROM apps WHERE id=$1',[id])).rows[0]!.revision;
+      const availability=async(id:string):Promise<string>=>(await db.pool.query<{availability:string}>('SELECT availability FROM apps WHERE id=$1',[id])).rows[0]!.availability;
+      const stop=async(client:Client,id:string,data:Partial<Stop>):Promise<Result>=>client.call(`/operator/apps/${id}/availability`,'PUT',{revision:await revision(id),...data});
+      const missing='00000000-0000-4000-8000-000000000000';
+      const answer=async(path:string):Promise<[number,Record<string,unknown>]>=>{const result=await guest.call(path);return [result.status,result.data];};
+      assert.equal((await guest.call(`/games/${memo.id}`)).status,200);
+      // 1) Only operators stop or unstop; the owner and other members are refused and nothing changes (DEC-0253 5, DEC-0255 5).
+      assert.equal((await stop(guest,memo.id,{status:'stopped',reason:'방문자 중지'})).status,401);
+      for(const client of [alice,bob]){const refused=await stop(client,memo.id,{status:'stopped',reason:'권한 없는 중지'});assert.equal(refused.status,403);assert.equal(refused.data.code,'OPERATOR_REQUIRED');}
+      // 2) The former two kinds are refused, not mapped; a stop without a reason is refused (DEC-0255 1).
+      for(const status of ['normal_suspended','emergency_suspended']){const old=await stop(owner,memo.id,{status,reason:'예전 중지 종류'});assert.equal(old.status,400);assert.equal(old.data.code,'STOP_KIND_REMOVED');}
+      for(const reason of [undefined,'','   '])assert.equal((await stop(owner,memo.id,{status:'stopped',...(reason===undefined?{}:{reason})})).status,400,JSON.stringify(reason));
+      assert.equal(await availability(memo.id),'allowed');assert.equal((await bob.call(`/app-sessions/${memoSession!.id}`)).status,200);
+      // Issued grants to end: Bob's open play of memo and an exchanged token of the external game.
+      const verifier=secret(),code=await bob.ok<{code:string}>(`/app-sessions/${externalSession!.id}/authorization-codes`,'POST',{challenge:createHash('sha256').update(verifier).digest('base64url')});
+      const basic={Authorization:`Basic ${Buffer.from(`${external.id}:${serverSecret}`).toString('base64')}`};
+      const token=await guest.ok<{token:string}>('/app-auth/exchange','POST',{code:code.code,verifier},basic);
+      const unusedCode=await bob.ok<{code:string}>(`/app-sessions/${externalSession!.id}/authorization-codes`,'POST',{challenge:createHash('sha256').update(secret()).digest('base64url')});
+      // 3) The operator stops with a reason.
+      const stopped=await owner.ok<{availability:string;public:boolean}>(`/operator/apps/${memo.id}/availability`,'PUT',{status:'stopped',reason:'운영 시험 중지 사유',revision:await revision(memo.id)});
+      assert.deepEqual(stopped,{ok:true,availability:'stopped',public:false});
+      await owner.ok(`/operator/apps/${external.id}/availability`,'PUT',{status:'stopped',reason:'외부 게임 중지',revision:await revision(external.id)});
+      assert.equal((await stop(owner,memo.id,{status:'stopped',reason:'두 번 중지'})).data.code,'ALREADY_STOPPED');
+      // 4) Issued run grants end at once: the play check, game files, app tokens and unused codes (DEC-0253 2).
+      assert.equal((await bob.call(`/app-sessions/${memoSession!.id}`)).status,403);assert.equal((await fetch(memoSession!.documentUrl)).status,403);
+      assert.equal((await guest.ok<{active:boolean}>('/app-auth/introspect','POST',{token:token.token},basic)).active,false);
+      assert.equal((await guest.call('/app-auth/exchange','POST',{code:unusedCode.code,verifier},basic)).status,401);
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM app_sessions WHERE app_id=ANY($1::uuid[]) AND status='active'",[[memo.id,external.id]])).rows[0]?.n,0);
+      // 5) No new grant through the play button, share URL or API, and no owner preview of any version (DEC-0253 3, DEC-0259 3).
+      assert.equal((await bob.call('/app-sessions','POST',{appId:memo.id})).status,403);assert.equal((await bob.call(`/apps/${memo.id}/consent`)).status,403);
+      const preview=await alice.call('/preview-sessions','POST',{versionId:memoVersion,confirmed:true});assert.equal(preview.status,409);assert.equal(preview.data.code,'PREVIEW_BLOCKED');
+      const mine=await bob.ok<Array<{id:string;available:boolean}>>('/me/apps');assert.equal(mine.find(a=>a.id===memo.id)?.available,false,'내 앱 목록에는 남고 실행만 막힘');
+      // 6) Public reads answer exactly like a missing game; the reason never appears (DEC-0254).
+      assert.deepEqual(await answer(`/games/${memo.id}`),await answer(`/games/${missing}`));
+      assert.deepEqual(await answer(`/store/apps/${memo.id}`),await answer(`/store/apps/${missing}`));
+      assert.equal((await guest.ok<Array<{id:string}>>('/games')).some(item=>item.id===memo.id),false);
+      assert.equal((await bob.ok<Array<{id:string}>>(`/games?q=${encodeURIComponent('로컬 메모')}`)).some(item=>item.id===memo.id),false);
+      for(const path of [`/games/${memo.id}`,'/games','/store/apps',`/store/apps/${memo.id}`])assert.equal(JSON.stringify((await bob.call(path)).data).includes('운영 시험 중지 사유'),false,path);
+      // 7) The owner and operators see the reason; operators also see the history (DEC-0255 2-3).
+      type Managed={id:string;availability:string;stopReason:string|null};
+      assert.equal((await alice.ok<Managed[]>('/developer/apps')).find(item=>item.id===memo.id)?.stopReason,'운영 시험 중지 사유');
+      type Found={id:string;availability:string;public:boolean;stopReason:string|null;history:Array<{status:string;reason:string;actorId:string}>};
+      assert.equal((await bob.call('/operator/games')).status,403);
+      const found=await owner.ok<Found[]>(`/operator/games?q=${memo.id}`);assert.equal(found.length,1);
+      assert.deepEqual([found[0]!.availability,found[0]!.public,found[0]!.stopReason],['stopped',false,'운영 시험 중지 사유']);
+      assert.deepEqual([found[0]!.history[0]!.status,found[0]!.history[0]!.actorId],['stopped',ownerUser.id]);
+      assert.ok((await owner.ok<Found[]>('/operator/games?q=%EB%A1%9C%EC%BB%AC')).some(item=>item.id===memo.id),'이름 일부로 찾음');
+      // 8) While stopped the owner may upload a version but not publish; nothing is deleted (DEC-0253 4, DEC-0259 3-4).
+      const fixed=await upload(alice,memo.id);assert.ok(await workOnce(db,cfg));
+      const refusedRelease=await alice.call(`/developer/apps/${memo.id}/releases`,'POST',{versionId:fixed.id,revision:await revision(memo.id)});assert.equal(refusedRelease.data.code,'PUBLICATION_BLOCKED');
+      assert.equal((await db.pool.query<{current_version_id:string}>('SELECT current_version_id FROM apps WHERE id=$1',[memo.id])).rows[0]?.current_version_id,memoVersion);
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM consents WHERE app_id=$1 AND revoked_at IS NULL",[memo.id])).rows[0]?.n,2);
+      // 9) Unstopping: the owner cannot; the operator can, and the game returns because it still meets the publication conditions.
+      assert.equal((await stop(alice,memo.id,{status:'allowed',reason:'소유자 해제'})).status,403);
+      const lifted=await owner.ok<{public:boolean}>(`/operator/apps/${memo.id}/availability`,'PUT',{status:'allowed',reason:'문제 해결 확인',revision:await revision(memo.id)});assert.equal(lifted.public,true);
+      assert.equal((await guest.ok<{version:string}>(`/games/${memo.id}`)).version,'1','중지 전 공개 버전이 돌아옴');
+      assert.equal((await stop(owner,memo.id,{status:'allowed',reason:'두 번 해제'})).data.code,'NOT_STOPPED');
+      assert.equal((await bob.call(`/app-sessions/${memoSession!.id}`)).status,403,'끊은 실행 권한은 되살아나지 않음');
+      memoSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:memo.id});
+      // 10) If the owner stopped publishing during the stop, unstopping does not make it public (DEC-0254 5).
+      await owner.ok(`/operator/apps/${memo.id}/availability`,'PUT',{status:'stopped',reason:'다시 중지',revision:await revision(memo.id)});
+      await alice.ok(`/developer/apps/${memo.id}/publication`,'PUT',{published:false,revision:await revision(memo.id)});
+      assert.equal((await owner.ok<{public:boolean}>(`/operator/apps/${memo.id}/availability`,'PUT',{status:'allowed',reason:'해제',revision:await revision(memo.id)})).public,false);
+      assert.equal((await guest.call(`/games/${memo.id}`)).status,404);
+      await alice.ok(`/developer/apps/${memo.id}/publication`,'PUT',{published:true,versionId:memoVersion,revision:await revision(memo.id)});
+      assert.equal((await guest.call(`/games/${memo.id}`)).status,200);
+      memoSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:memo.id});
+      // 11) Migration: a game left in a former stop kind becomes `stopped` and its open plays end; old values are refused afterwards.
+      await db.pool.query('ALTER TABLE apps DROP CONSTRAINT apps_availability_check');
+      await db.pool.query("UPDATE apps SET availability='normal_suspended' WHERE id=$1",[memo.id]);
+      await db.migrate();await db.migrate();
+      assert.equal(await availability(memo.id),'stopped');assert.equal((await bob.call(`/app-sessions/${memoSession.id}`)).status,403);
+      await assert.rejects(db.pool.query("UPDATE apps SET availability='emergency_suspended' WHERE id=$1",[memo.id]));
+      assert.equal((await alice.ok<Managed[]>('/developer/apps')).find(item=>item.id===memo.id)?.stopReason,'다시 중지','이전 기록의 사유를 그대로 보여 줌');
+      await owner.ok(`/operator/apps/${memo.id}/availability`,'PUT',{status:'allowed',reason:'이전 중지 해제',revision:await revision(memo.id)});
+      memoSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:memo.id});
+      await owner.ok(`/operator/apps/${external.id}/availability`,'PUT',{status:'allowed',reason:'외부 게임 해제',revision:await revision(external.id)});
+      externalSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:external.id});
+    });
+    await t.test('계정 이용 정지: 사유·이력·올리기·내 게임·플레이 차단, 그 회원의 공개 게임은 그대로, 해제해도 게임 중지는 유지 (DEC-0271)',async()=>{
+      const revision=async(id:string):Promise<number>=>(await db.pool.query<{revision:number}>('SELECT revision FROM apps WHERE id=$1',[id])).rows[0]!.revision;
+      const suspend=(id:string,data:Record<string,unknown>):Promise<Result>=>owner.call(`/operator/users/${id}/availability`,'PUT',data);
+      assert.equal((await alice.call(`/operator/users/${bobUser.id}/availability`,'PUT',{status:'suspended',reason:'권한 없음'})).status,403);
+      assert.equal((await suspend(aliceUser.id,{status:'suspended'})).status,400);assert.equal((await suspend(aliceUser.id,{status:'suspended',reason:'  '})).status,400);
+      await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'suspended',reason:'계정 정지 사유'});
+      assert.equal((await suspend(aliceUser.id,{status:'suspended',reason:'두 번'})).data.code,'ALREADY_SUSPENDED');
+      // Upload, my games, preview and play are all refused.
+      assert.equal((await alice.call(`/developer/apps/${memo.id}/version-uploads`,'POST',gameInput())).status,403);
+      assert.equal((await alice.call('/developer/apps')).status,403);
+      assert.equal((await alice.call('/preview-sessions','POST',{versionId:memoVersion,confirmed:true})).status,403);
+      assert.equal((await alice.call('/app-sessions','POST',{appId:external.id})).status,403);
+      // Their games stay public and playable by others; data is kept.
+      assert.equal((await guest.call(`/games/${memo.id}`)).status,200);await bob.ok(`/app-sessions/${memoSession!.id}`);
+      await bob.ok('/app-sessions','POST',{appId:memo.id});
+      assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM apps WHERE owner_id=$1 AND availability='allowed' AND deleted_at IS NULL",[aliceUser.id])).rows[0]!.n>0,true);
+      // Operators see the status, the reason and the history.
+      type Member={id:string;status:string;suspendReason:string|null;history:Array<{status:string;reason:string}>};
+      assert.equal((await bob.call('/operator/members')).status,403);
+      const found=(await owner.ok<Member[]>(`/operator/members?q=${aliceUser.id}`))[0]!;
+      assert.deepEqual([found.status,found.suspendReason,found.history[0]!.status,found.history[0]!.reason],['suspended','계정 정지 사유','suspended','계정 정지 사유']);
+      // A game stopped separately stays stopped after the account is unsuspended.
+      await owner.ok(`/operator/apps/${memo.id}/availability`,'PUT',{status:'stopped',reason:'정지 회원의 게임 중지',revision:await revision(memo.id)});
+      assert.equal((await guest.call(`/games/${external.id}`)).status,200,'그 게임만 중지');
+      await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'active',reason:'정지 해제'});await alice.login('alice');
+      await alice.ok('/developer/apps');
+      assert.equal((await db.pool.query<{availability:string}>('SELECT availability FROM apps WHERE id=$1',[memo.id])).rows[0]!.availability,'stopped');
+      const after=(await owner.ok<Member[]>(`/operator/members?q=${aliceUser.id}`))[0]!;
+      assert.deepEqual([after.status,after.suspendReason,after.history.map(entry=>entry.status).slice(0,2)],['active',null,['active','suspended']]);
+      await owner.ok(`/operator/apps/${memo.id}/availability`,'PUT',{status:'allowed',reason:'중지 해제',revision:await revision(memo.id)});
+      memoSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:memo.id});
     });
     await t.test('사용자 정지와 앱 소유자 정지 분리·이전 로그인 부활 방지',async()=>{
       await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'suspended',reason:'계정 정지 시험'});await bob.ok(`/app-sessions/${externalSession!.id}`);
@@ -581,11 +688,11 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
     });
     await t.test('공개와 운영 중지가 같은 revision으로 경합하면 한 요청만 반영',async()=>{
       const before=(await alice.ok<Array<{id:string;revision:number}>>('/developer/apps')).find(app=>app.id===memo.id)!;
-      const outcomes=await Promise.all([alice.call(`/developer/apps/${memo.id}/releases`,'POST',{versionId:memoVersion,revision:before.revision}),owner.call(`/operator/apps/${memo.id}/availability`,'PUT',{status:'normal_suspended',reason:'공개와 중지 경합',revision:before.revision})]);
+      const outcomes=await Promise.all([alice.call(`/developer/apps/${memo.id}/releases`,'POST',{versionId:memoVersion,revision:before.revision}),owner.call(`/operator/apps/${memo.id}/availability`,'PUT',{status:'stopped',reason:'공개와 중지 경합',revision:before.revision})]);
       assert.deepEqual(outcomes.map(result=>result.status).sort(),[200,409]);
       const after=(await owner.ok<Array<{id:string;revision:number;availability:string;published:boolean}>>('/operator/apps')).find(app=>app.id===memo.id)!;assert.equal(after.revision,before.revision+1);
-      if(outcomes[0]!.status===200){assert.equal(after.published,true);assert.equal(after.availability,'allowed');}else assert.equal(after.availability,'normal_suspended');
-      await appState(memo.id,'allowed');
+      if(outcomes[0]!.status===200){assert.equal(after.published,true);assert.equal(after.availability,'allowed');}
+      else{assert.equal(after.availability,'stopped');await appState(memo.id,'allowed');}
     });
     await t.test('신고 비공개·신고만으로 중지되지 않음',async()=>{
       await bob.ok(`/apps/${external.id}/reports`,'POST',{reason:'시험 신고'});const list=await bob.ok<Array<{id:string}>>('/me/reports');assert.equal(list.length,1);assert.equal((await alice.ok<unknown[]>('/me/reports')).length,0);
