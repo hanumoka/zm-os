@@ -34,7 +34,7 @@ const tag = randomBytes(3).toString('hex');
 const name = `커뮤니티 시험 게임 ${tag}`, description = `소개 글에만 있는 낱말 설명${tag}`;
 const creator = `시험 제작자 ${tag}`, renamed = `바뀐 제작자 ${tag}`, editedDescription = `공개 중단 중에 고친 소개 ${tag}`;
 const unavailable = '이용할 수 없는 게임입니다.';
-let completed = false, step = 'start', failure = null, gameId = '';
+let completed = false, step = 'start', failure = null, gameId;
 async function api(page, path, method = 'GET', data) {
   const me = method === 'GET' ? null : await (await page.request.get('/v1/me')).json();
   const response = await page.request.fetch('/v1'+path, { method, headers: { Origin: origin, ...(me ? { 'x-csrf-token': me.csrf } : {}) }, ...(data === undefined ? {} : { data }) });
