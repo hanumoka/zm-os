@@ -82,3 +82,30 @@ describe('game bundle structure (DEC-0264)', () => {
     expect(await readFile(path.join(output, 'assets', 'a.pck'), 'utf8')).toBe('pck');
   });
 });
+describe('game bundle limits (DEC-0263)', () => {
+  it('names the file count limit', async () => {
+    const entries: Entry[] = [{ path: 'index.html', data: html }, ...Array.from({ length: limits.files }, (_, n) => ({ path: `f${n}.js` }))];
+    const error = await rejection(await zip(entries));
+    expect(error.code).toBe('BUNDLE_LIMIT_EXCEEDED');
+    expect(error.detail.limit).toBe('files');
+  });
+  it('names the single file limit and the file', async () => {
+    const error = await rejection(await zip([{ path: 'index.html', data: html }, { path: 'big.data', data: Buffer.alloc(limits.fileBytes + 1) }]));
+    expect(error.detail).toEqual({ limit: 'fileBytes', file: 'big.data' });
+  });
+  it('stops a highly compressed bundle at the unzipped total limit before decompressing', async () => {
+    const entries: Entry[] = [{ path: 'index.html', data: html }, ...Array.from({ length: 3 }, (_, n) => ({ path: `part${n}.data`, data: Buffer.alloc(limits.fileBytes - 1) }))];
+    const file = await zip(entries);
+    expect((await readFile(file)).length).toBeLessThan(limits.zipBytes);
+    expect((await rejection(file)).detail.limit).toBe('expandedBytes');
+  });
+  it('names the path length limit and the file', async () => {
+    const name = 'a/'.repeat(30) + 'long.js';
+    const error = await rejection(await zip([{ path: 'index.html', data: html }, { path: name }]));
+    expect(error.detail).toEqual({ limit: 'pathLength', file: name });
+  });
+  it('rejects a ZIP file over the upload size limit', async () => {
+    const error = await rejection(await zip([{ path: 'index.html', data: html }]), { ...limits, zipBytes: 30 });
+    expect(error.detail).toEqual({ limit: 'zipBytes' });
+  });
+});

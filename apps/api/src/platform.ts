@@ -1,15 +1,17 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, writeFile, unlink, readFile, rename } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdir, unlink, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { PoolClient } from "pg";
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { GameBundleError, readGameBundle } from "@zm/cli";
+import { GameBundleError, limitError, readGameBundle } from "@zm/cli";
 import {
   appTypeSchema,
   gameVersionInputSchema,
   GAME_ENTRY,
   type AppManifest,
+  type GameBundleLimits,
   type GameUploadTicket,
   type GameVersionMetadata,
 } from "@zm/platform-contracts";
@@ -100,6 +102,58 @@ function gameManifest(
     privacyNotice: input.privacyNotice,
   };
 }
+/**
+ * Streams the request body to `file` without buffering it, stopping at the ZIP size limit.
+ * Returns the SHA-256 of the bytes written.
+ */
+function receiveFile(
+  req: Request,
+  file: string,
+  limits: GameBundleLimits,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const digest = createHash("sha256");
+    const out = createWriteStream(file, { flags: "wx" });
+    let bytes = 0;
+    let done = false;
+    const fail = (error: unknown): void => {
+      if (done) return;
+      done = true;
+      req.pause();
+      out.destroy();
+      reject(error);
+    };
+    req.on("data", (chunk: Buffer) => {
+      if (done) return;
+      bytes += chunk.length;
+      if (bytes > limits.zipBytes) {
+        fail(bundleError(limitError("zipBytes", limits)));
+        return;
+      }
+      digest.update(chunk);
+      if (!out.write(chunk)) {
+        req.pause();
+        out.once("drain", () => req.resume());
+      }
+    });
+    req.on("end", () => {
+      if (!done) out.end();
+    });
+    req.on("close", () => {
+      if (!req.complete)
+        fail(new ApiError(400, "UPLOAD_ABORTED", "업로드가 중간에 끊겼습니다."));
+    });
+    req.on("error", () =>
+      fail(new ApiError(400, "UPLOAD_ABORTED", "업로드가 중간에 끊겼습니다.")),
+    );
+    out.on("error", fail);
+    out.on("finish", () => {
+      if (done) return;
+      done = true;
+      resolve(digest.digest("hex"));
+    });
+  });
+}
 function bundleError(error: unknown): ApiError {
   if (error instanceof GameBundleError)
     return new ApiError(
@@ -120,18 +174,24 @@ export class Platform {
     if (isEmailRoute(path)) return new EmailAuth(this.db,this.cfg).handle(req,res,path);
     // The ZIP is checked outside the shared transaction so a large upload never holds the DB lock.
     if (req.method === "PUT" && uploadPathPattern.test(path))
-      return this.receiveBundle(req, path);
+      return this.receiveBundle(req, res, path);
     return this.db.transaction(async (db) => this.route(db, req, res, path));
   }
   /**
    * Step 2 of a game version upload: the ZIP for a ticket made in step 1.
    * 1) ticket check, 2) body to a private temp file, 3) bundle check, 4) numbered version row.
    */
-  private async receiveBundle(req: Request, path: string): Promise<unknown> {
+  private async receiveBundle(
+    req: Request,
+    res: Response,
+    path: string,
+  ): Promise<unknown> {
     const segments = path.split("/").filter(Boolean);
     const appId = idSchema.parse(segments[2]);
     const uploadId = idSchema.parse(segments[4]);
     const limits = this.cfg.gameLimits;
+    // A refused body is never read to the end; closing the connection stops the sender.
+    res.set("Connection", "close");
     const ticketFor = async (db: PoolClient): Promise<{ a: Actor; app: AppRow }> => {
       const a = await actor(db, req);
       const app = await owned(db, appId, a);
@@ -152,19 +212,14 @@ export class Platform {
       );
     });
     ensure(req.is("application/zip"), 415, "ZIP_REQUIRED", "ZIP 파일을 보내 주세요.");
-    const body: unknown = req.body;
-    ensure(
-      Buffer.isBuffer(body) && body.length <= limits.zipBytes,
-      413,
-      "BUNDLE_LIMIT_EXCEEDED",
-      `올리는 ZIP 크기 한도 ${limits.zipBytes} bytes를 넘었습니다.`,
-    );
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > limits.zipBytes)
+      throw bundleError(limitError("zipBytes", limits));
     const incoming = join(this.cfg.files, "incoming", `${randomUUID()}.zip`);
     await mkdir(join(this.cfg.files, "incoming"), { recursive: true });
     let stored = "";
     try {
-      await writeFile(incoming, body, { flag: "wx" });
-      const digest = hash(body);
+      const digest = await receiveFile(req, incoming, limits);
       await readGameBundle(incoming, { limits }).catch((error: unknown) => {
         throw bundleError(error);
       });
@@ -199,6 +254,7 @@ export class Platform {
           hash: digest,
           sequence,
         });
+        res.removeHeader("Connection");
         return camel(
           (await one(db, "SELECT * FROM versions WHERE id=$1", [versionId]))!,
         );

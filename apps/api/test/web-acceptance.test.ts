@@ -7,7 +7,7 @@ import { join,resolve,dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import pg from 'pg';
 import { createZip } from '@zm/cli';
-import { defaultWorkspace, type WorkspaceView, type AppView, type AppSessionView, type AppConsentView, type DeveloperProfileView, type UserView } from '@zm/platform-contracts';
+import { defaultWorkspace, GAME_BUNDLE_LIMITS, type WorkspaceView, type AppView, type AppSessionView, type AppConsentView, type DeveloperProfileView, type UserView } from '@zm/platform-contracts';
 import { Database } from '../src/db.js';
 import { workOnce } from '../src/worker.js';
 import { secret } from '../src/common.js';
@@ -32,7 +32,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
   await admin.query(`CREATE DATABASE ${name}`);
   const url=new URL(local.DATABASE_URL!);url.pathname='/'+name;
   const files=await mkdtemp(join(tmpdir(),'zm-os-web-api-'));
-  const cfg:Config={databaseUrl:url.toString(),files,port:14420,assetPort:14421,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14421',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:{zipBytes:5*1024*1024,expandedBytes:20*1024*1024,fileBytes:20*1024*1024,files:256,pathLength:240}};
+  const cfg:Config={databaseUrl:url.toString(),files,port:14420,assetPort:14421,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14421',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:GAME_BUNDLE_LIMITS};
   const db=new Database(cfg.databaseUrl);await db.migrate();
   const child=spawn(process.execPath,['--import','tsx','src/main.ts'],{cwd:new URL('..',import.meta.url),env:{...process.env,ZM_MODE:'local-test',ZM_TEST_AUTH:'1',DATABASE_URL:cfg.databaseUrl,ZM_FILES:files,PORT:String(cfg.port),ASSET_PORT:String(cfg.assetPort),WEB_ORIGIN:cfg.webOrigin,ASSET_ORIGIN:cfg.assetOrigin,ZM_ASSET_SECRET:cfg.assetSecret},stdio:['ignore','pipe','pipe'],windowsHide:true});
   let logs='';child.stdout.on('data',b=>{logs+=String(b);});child.stderr.on('data',b=>{logs+=String(b);});

@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import pg,{type PoolClient} from 'pg';
 import { createZip } from '@zm/cli';
-import type { AppSessionView,UserView } from '@zm/platform-contracts';
+import type { AppSessionView,GameBundleLimits,UserView } from '@zm/platform-contracts';
 import { Database } from '../src/db.js';
 import { workOnce } from '../src/worker.js';
 import { hash,secret } from '../src/common.js';
-import type { Config } from '../src/config.js';
+import { GAME_LIMIT_ENV,type Config } from '../src/config.js';
 
 interface Result {status:number;data:Record<string,unknown>;response:Response;}
 class Client {
@@ -31,9 +31,12 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
   const admin=new pg.Pool({connectionString:local.DATABASE_URL});const databaseName=`zmtest_${randomBytes(5).toString('hex')}`;
   await admin.query(`CREATE DATABASE ${databaseName}`);const url=new URL(local.DATABASE_URL!);url.pathname=`/${databaseName}`;
   const files=await mkdtemp(join(tmpdir(),'zm-os-api-test-'));
-  const cfg:Config={databaseUrl:url.toString(),files,port:14410,assetPort:14411,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14411',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:{zipBytes:5*1024*1024,expandedBytes:20*1024*1024,fileBytes:20*1024*1024,files:256,pathLength:240}};
+  // Small operational limits so each DEC-0263 boundary can be crossed with tiny fixtures.
+  const testLimits:GameBundleLimits={zipBytes:64*1024,expandedBytes:256*1024,fileBytes:128*1024,files:20,pathLength:120};
+  const limitEnv=Object.fromEntries(Object.entries(GAME_LIMIT_ENV).map(([key,name])=>[name,String(testLimits[key as keyof GameBundleLimits])]));
+  const cfg:Config={databaseUrl:url.toString(),files,port:14410,assetPort:14411,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14411',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:testLimits};
   const db=new Database(cfg.databaseUrl);await db.migrate();
-  const child=spawn(process.execPath,['--import','tsx','src/main.ts'],{cwd:new URL('..',import.meta.url),env:{...process.env,ZM_MODE:'local-test',ZM_TEST_AUTH:'1',DATABASE_URL:cfg.databaseUrl,ZM_FILES:files,PORT:String(cfg.port),ASSET_PORT:String(cfg.assetPort),WEB_ORIGIN:cfg.webOrigin,ASSET_ORIGIN:cfg.assetOrigin,ZM_ASSET_SECRET:cfg.assetSecret,GOOGLE_CLIENT_ID:'test-only-'+secret(),GOOGLE_CLIENT_SECRET:secret(),GITHUB_CLIENT_ID:'test-only-'+secret(),GITHUB_CLIENT_SECRET:secret()},stdio:['ignore','pipe','pipe'],windowsHide:true});
+  const child=spawn(process.execPath,['--import','tsx','src/main.ts'],{cwd:new URL('..',import.meta.url),env:{...process.env,ZM_MODE:'local-test',ZM_TEST_AUTH:'1',DATABASE_URL:cfg.databaseUrl,ZM_FILES:files,PORT:String(cfg.port),ASSET_PORT:String(cfg.assetPort),WEB_ORIGIN:cfg.webOrigin,ASSET_ORIGIN:cfg.assetOrigin,ZM_ASSET_SECRET:cfg.assetSecret,...limitEnv,GOOGLE_CLIENT_ID:'test-only-'+secret(),GOOGLE_CLIENT_SECRET:secret(),GITHUB_CLIENT_ID:'test-only-'+secret(),GITHUB_CLIENT_SECRET:secret()},stdio:['ignore','pipe','pipe'],windowsHide:true});
   let logs='';child.stdout.on('data',b=>{logs+=String(b);});child.stderr.on('data',b=>{logs+=String(b);});
   const base=`http://127.0.0.1:${cfg.port}/v1`;const guest=new Client(base),owner=new Client(base),alice=new Client(base),bob=new Client(base);
   try{
@@ -133,6 +136,33 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       const prepared=(await db.pool.query<{validation_status:string}>('SELECT validation_status FROM versions WHERE app_id=$1',[game.id])).rows;
       assert.deepEqual(prepared.map(row=>row.validation_status),['passed','passed','passed']);
       await alice.ok(`/developer/apps/${game.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${game.id}/closure-confirmations`,'POST',{reason:'형식 시험 정리'});
+    });
+    await t.test('크기 한도: 운영 설정 값·넘은 한도와 파일 안내·압축 폭탄은 풀기 전에 거부 (DEC-0263)',async()=>{
+      const game=await alice.ok<{id:string}>('/developer/apps','POST',{name:'크기 한도 시험'});
+      const index={path:'index.html',data:Buffer.from('<!doctype html>')};
+      const before=(await readdir(join(files,'uploads'))).length;
+      const ticket=await alice.ok<{uploadId:string;limits:GameBundleLimits}>(`/developer/apps/${game.id}/version-uploads`,'POST',gameInput());
+      assert.deepEqual(ticket.limits,testLimits);
+      const big=await sendVersion(alice,game.id,gameInput(),await createZip([index,{path:'noise.data',data:randomBytes(testLimits.zipBytes)}]));
+      assert.equal(big.status,413);assert.equal(big.data.limit,'zipBytes');
+      const streamed=await fetch(`${base}/developer/apps/${game.id}/version-uploads/${ticket.uploadId}`,{method:'PUT',headers:{cookie:alice.cookie,'x-csrf-token':alice.csrf,'content-type':'application/zip'},body:new ReadableStream<Uint8Array>({start(controller){controller.enqueue(new Uint8Array(randomBytes(testLimits.zipBytes+1)));controller.close();}}),duplex:'half'} as RequestInit);
+      assert.equal(streamed.status,413,'길이를 밝히지 않은 전송도 한도에서 멈춘다');assert.equal(((await streamed.json()) as {limit:string}).limit,'zipBytes');
+      const single=await sendVersion(alice,game.id,gameInput(),await createZip([index,{path:'level.pck',data:Buffer.alloc(testLimits.fileBytes+1)}]));
+      assert.equal(single.status,413);assert.deepEqual([single.data.limit,single.data.file],['fileBytes','level.pck']);assert.match(String(single.data.message),/level\.pck/);
+      const bomb=await createZip([index,...Array.from({length:3},(_,n)=>({path:`part${n}.data`,data:Buffer.alloc(testLimits.fileBytes)}))]);
+      assert.ok(bomb.length<testLimits.zipBytes);
+      const expanded=await sendVersion(alice,game.id,gameInput(),bomb);assert.equal(expanded.status,413);assert.equal(expanded.data.limit,'expandedBytes');
+      const many=await sendVersion(alice,game.id,gameInput(),await createZip([index,...Array.from({length:testLimits.files},(_,n)=>({path:`f${n}.js`,data:Buffer.from('1')}))]));
+      assert.equal(many.status,413);assert.equal(many.data.limit,'files');
+      const longName='dir/'.repeat(30)+'x.js';assert.ok(longName.length>testLimits.pathLength);
+      const long=await sendVersion(alice,game.id,gameInput(),await createZip([index,{path:longName,data:Buffer.from('1')}]));
+      assert.equal(long.status,413);assert.deepEqual([long.data.limit,long.data.file],['pathLength',longName]);
+      assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM versions WHERE app_id=$1',[game.id])).rows[0]?.n,0);
+      assert.equal((await readdir(join(files,'uploads'))).length,before);assert.deepEqual(await readdir(join(files,'incoming')),[]);
+      const fits=await upload(alice,game.id,gameInput(),await createZip([index,{path:'level.pck',data:Buffer.alloc(testLimits.fileBytes)}]));
+      assert.equal(fits.version,'1');assert.ok(await workOnce(db,cfg));
+      assert.equal((await db.pool.query('SELECT validation_status FROM versions WHERE id=$1',[fits.id])).rows[0]?.validation_status,'passed');
+      await alice.ok(`/developer/apps/${game.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${game.id}/closure-confirmations`,'POST',{reason:'한도 시험 정리'});
     });
     await t.test('파일 기록 뒤 DB INSERT 실패 시 업로드 원문과 행을 함께 정리',async()=>{
       const before=(await readdir(join(files,'uploads'))).sort();

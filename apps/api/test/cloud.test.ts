@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import pg from 'pg';
-import { CLOUD_LIMITS, type AppManifest, type AppSessionView, type CloudRecord, type CloudWriteResult, type UserView } from '@zm/platform-contracts';
+import { CLOUD_LIMITS, GAME_BUNDLE_LIMITS, type AppManifest, type AppSessionView, type CloudRecord, type CloudWriteResult, type UserView } from '@zm/platform-contracts';
 import { Database } from '../src/db.js';
 import { fingerprint, secret } from '../src/common.js';
 import { workOnce } from '../src/worker.js';
@@ -29,7 +29,7 @@ test('개인 서버 저장: 실제 PostgreSQL·HTTP의 계정 격리·영속성�
   const admin=new pg.Pool({connectionString:local.DATABASE_URL}),name='zmcloud_'+randomBytes(6).toString('hex');
   await admin.query('CREATE DATABASE '+name);const url=new URL(local.DATABASE_URL!);url.pathname='/'+name;
   const files=await mkdtemp(join(tmpdir(),'zm-cloud-test-'));
-  const cfg:Config={databaseUrl:url.toString(),files,port:14710,assetPort:14711,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14711',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:{zipBytes:5*1024*1024,expandedBytes:20*1024*1024,fileBytes:20*1024*1024,files:256,pathLength:240}};
+  const cfg:Config={databaseUrl:url.toString(),files,port:14710,assetPort:14711,webOrigin:'http://localhost:4300',assetOrigin:'http://127.0.0.1:14711',testAuth:true,sessionSeconds:3600,codeSeconds:60,statusSeconds:86400,assetSecret:secret(),gameLimits:GAME_BUNDLE_LIMITS};
   const db=new Database(cfg.databaseUrl);await db.migrate();let child:ChildProcess|undefined;
   const base='http://127.0.0.1:14710/v1',a=new Client(base),b=new Client(base),other=new Client(base),owner=new Client(base);
   async function stop(){if(child&&child.exitCode===null){const stopped=new Promise<void>(done=>child!.once('close',()=>done()));child.kill();await stopped;}}

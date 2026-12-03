@@ -109,6 +109,15 @@ export interface GameBundleLimits {
   /** Path length including the file name, in characters. */
   pathLength: number;
 }
+const MB = 1024 * 1024;
+/** DEC-0263 defaults. The API reads overrides from its environment at start-up. */
+export const GAME_BUNDLE_LIMITS: GameBundleLimits = {
+  zipBytes: 500 * MB,
+  expandedBytes: 500 * MB,
+  fileBytes: 200 * MB,
+  files: 1000,
+  pathLength: 240,
+};
 export interface GameUploadTicket {
   uploadId: string;
   expiresAt: string;

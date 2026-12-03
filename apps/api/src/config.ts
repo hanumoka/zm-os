@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { TEST_LIMITS, type GameBundleLimits } from "@zm/platform-contracts";
+import { GAME_BUNDLE_LIMITS, type GameBundleLimits } from "@zm/platform-contracts";
 export interface Config {
   databaseUrl: string;
   files: string;
@@ -14,6 +14,28 @@ export interface Config {
   assetSecret: string;
   /** Per-version game bundle limits. */
   gameLimits: GameBundleLimits;
+}
+/** Environment variable for each game bundle limit (DEC-0263: operational values, not code). */
+export const GAME_LIMIT_ENV: Record<keyof GameBundleLimits, string> = {
+  zipBytes: "ZM_GAME_MAX_ZIP_BYTES",
+  expandedBytes: "ZM_GAME_MAX_EXPANDED_BYTES",
+  fileBytes: "ZM_GAME_MAX_FILE_BYTES",
+  files: "ZM_GAME_MAX_FILES",
+  pathLength: "ZM_GAME_MAX_PATH_LENGTH",
+};
+export function gameLimitsFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): GameBundleLimits {
+  const limits = { ...GAME_BUNDLE_LIMITS };
+  for (const key of Object.keys(GAME_LIMIT_ENV) as Array<keyof GameBundleLimits>) {
+    const raw = env[GAME_LIMIT_ENV[key]];
+    if (raw === undefined || raw === "") continue;
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value <= 0)
+      throw new Error(`${GAME_LIMIT_ENV[key]}는 양의 정수여야 합니다.`);
+    limits[key] = value;
+  }
+  return limits;
 }
 export function config(): Config {
   // No production deployment defaults: this entry point is explicitly a local trial.
@@ -39,12 +61,6 @@ export function config(): Config {
     codeSeconds: 60,
     statusSeconds: 86400,
     assetSecret: process.env.ZM_ASSET_SECRET,
-    gameLimits: {
-      zipBytes: TEST_LIMITS.zipBytes,
-      expandedBytes: TEST_LIMITS.expandedBytes,
-      fileBytes: TEST_LIMITS.expandedBytes,
-      files: TEST_LIMITS.files,
-      pathLength: 240,
-    },
+    gameLimits: gameLimitsFromEnv(),
   };
 }
