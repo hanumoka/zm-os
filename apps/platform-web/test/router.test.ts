@@ -12,7 +12,8 @@ test("커뮤니티 화면 경로: 첫 화면은 게임 목록, 바탕화면은 /
   assert.deepEqual(parseRoute(paths.newGame()), { name: "new-game" });
   assert.deepEqual(parseRoute(paths.newVersion(id)), { name: "new-version", id });
   assert.deepEqual(parseRoute("/account"), { name: "account" });
-  for (const unknown of ["/store", "/games", "/games/a/b/c", "/my/games/x", "/games/%2e%2e"])
+  assert.deepEqual(parseRoute(paths.operator()), { name: "operator" });
+  for (const unknown of ["/store", "/games", "/games/a/b/c", "/my/games/x", "/games/%2e%2e", "/operator/x"])
     assert.deepEqual(parseRoute(unknown), { name: "not-found" }, unknown);
 });
 

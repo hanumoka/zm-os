@@ -628,14 +628,13 @@ details {
 .status-rejected,
 .status-failed,
 .status-suspended,
-.status-emergency_suspended {
+.status-stopped {
   color: #9c2936;
   background: #fff0f1;
 }
 .status-in_review,
 .status-pending,
-.status-processing,
-.status-normal_suspended {
+.status-processing {
   color: #79571d;
   background: #faf0d9;
 }

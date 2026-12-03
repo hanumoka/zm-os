@@ -13,6 +13,7 @@ export type Route =
   | { name: "new-version"; id: string }
   | { name: "login"; next: string }
   | { name: "account" }
+  | { name: "operator" }
   | { name: "desktop" }
   | { name: "not-found" };
 const ROUTE_EVENT = "zm-route";
@@ -31,6 +32,7 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (parts[0] === "login" && parts.length === 1)
     return { name: "login", next: safeNext(new URLSearchParams(search).get("next")) };
   if (parts[0] === "account" && parts.length === 1) return { name: "account" };
+  if (parts[0] === "operator" && parts.length === 1) return { name: "operator" };
   if (parts[0] === "games" && segmentPattern.test(id)) {
     if (parts.length === 2) return { name: "game", id };
     if (parts.length === 3 && parts[2] === "play") return { name: "play", id };
@@ -53,6 +55,7 @@ export const paths = {
   newVersion: (id: string): string => `/my/games/${encodeURIComponent(id)}/versions/new`,
   login: (next: string): string => `/login?${new URLSearchParams({ next: safeNext(next) })}`,
   account: (): string => "/account",
+  operator: (): string => "/operator",
 };
 export function navigate(path: string, replace = false): void {
   if (replace) history.replaceState(null, "", path);

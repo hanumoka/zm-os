@@ -289,8 +289,9 @@ export function Operator({
                       <button type="submit" disabled={busy || app.closed}>앱 구분 변경</button>
                     </form>
                     <p>
-                      일반 중지는 새 실행을 막습니다. 긴급 중지는 기존 실행
-                      권한도 차단합니다.
+                      중지하면 공개 버전과 공개 전 버전 모두 새로 실행할 수
+                      없고, 이미 플레이 중인 화면도 안내 후 닫힙니다. 중지
+                      사유는 소유자에게 보입니다.
                     </p>
                     <form
                       onSubmit={(e) => {
@@ -313,12 +314,9 @@ export function Operator({
                     >
                       <div className="form-pair">
                         <Field label="운영 상태">
-                          <select name="status" defaultValue={app.availability}>
+                          <select name="status" defaultValue={app.availability} key={app.availability}>
                             <option value="allowed">허용</option>
-                            <option value="normal_suspended">일반 중지</option>
-                            <option value="emergency_suspended">
-                              긴급 중지
-                            </option>
+                            <option value="stopped">운영자 중지</option>
                           </select>
                         </Field>
                         <Field label="변경 사유">
