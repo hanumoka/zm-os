@@ -1,0 +1,54 @@
+import type { ReactNode } from "react";
+import type { UserView } from "@zm/platform-contracts";
+import { Link, currentPath, paths, type Route } from "./router";
+import "./community.css";
+/**
+ * Page frame of the game community (zm-docs DEC-0279). Only the games area is open in the first
+ * release, so the header has the 게임 tab alone (DEC-0270).
+ */
+export function CommunityLayout({
+  route,
+  user,
+  ready,
+  busy,
+  onLogout,
+  notifications,
+  children,
+}: {
+  route: Route;
+  user: UserView | null;
+  ready: boolean;
+  busy: boolean;
+  onLogout: () => void;
+  notifications: ReactNode;
+  children: ReactNode;
+}): React.JSX.Element {
+  const inGames = route.name === "list" || route.name === "game";
+  return (
+    <div className="community">
+      <a className="skip-link" href="#community-main">본문으로 건너뛰기</a>
+      <header className="community-header">
+        <Link to={paths.list()} className="community-logo">zm-os</Link>
+        <nav aria-label="영역">
+          <Link to={paths.list()} ariaCurrent={inGames}>게임</Link>
+        </nav>
+        <div className="community-account">
+          {busy && <span role="status" className="muted">처리 중…</span>}
+          {!ready ? null : user ? (
+            <>
+              <Link to={paths.myGames()} ariaCurrent={route.name === "my-games"}>내 게임</Link>
+              <Link to={paths.account()} ariaCurrent={route.name === "account"}>내 계정</Link>
+              <button type="button" className="small" disabled={busy} onClick={onLogout}>로그아웃</button>
+            </>
+          ) : (
+            route.name !== "login" && <Link to={paths.login(currentPath())} className="button small primary">로그인</Link>
+          )}
+        </div>
+      </header>
+      <main id="community-main" className="community-main" tabIndex={-1}>
+        {notifications}
+        {children}
+      </main>
+    </div>
+  );
+}

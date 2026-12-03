@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState } from "react";
+/**
+ * Minimal client-side routes for the game community screens (zm-docs DEC-0279).
+ * Paths are read from `location.pathname`; the Vite server answers every path with index.html.
+ * The virtual-OS desktop stays at `/desktop` until it is removed.
+ */
+export type Route =
+  | { name: "list" }
+  | { name: "game"; id: string }
+  | { name: "play"; id: string }
+  | { name: "my-games" }
+  | { name: "new-game" }
+  | { name: "new-version"; id: string }
+  | { name: "login"; next: string }
+  | { name: "account" }
+  | { name: "desktop" }
+  | { name: "not-found" };
+const ROUTE_EVENT = "zm-route";
+/** Path segment ids are opaque to the client; the server decides whether a game exists. */
+const segmentPattern = /^[A-Za-z0-9-]{1,64}$/;
+/** Accepts only same-site paths, so `next` cannot send the browser to another origin. */
+export function safeNext(value: string | null | undefined): string {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return "/";
+  return value;
+}
+export function parseRoute(pathname: string, search = ""): Route {
+  const parts = pathname.split("/").filter(Boolean);
+  const id = parts[1] ?? "";
+  if (parts.length === 0) return { name: "list" };
+  if (parts[0] === "desktop" && parts.length === 1) return { name: "desktop" };
+  if (parts[0] === "login" && parts.length === 1)
+    return { name: "login", next: safeNext(new URLSearchParams(search).get("next")) };
+  if (parts[0] === "account" && parts.length === 1) return { name: "account" };
+  if (parts[0] === "games" && segmentPattern.test(id)) {
+    if (parts.length === 2) return { name: "game", id };
+    if (parts.length === 3 && parts[2] === "play") return { name: "play", id };
+  }
+  if (parts[0] === "my" && parts[1] === "games") {
+    if (parts.length === 2) return { name: "my-games" };
+    if (parts.length === 3 && parts[2] === "new") return { name: "new-game" };
+    const gameId = parts[2] ?? "";
+    if (parts.length === 5 && segmentPattern.test(gameId) && parts[3] === "versions" && parts[4] === "new")
+      return { name: "new-version", id: gameId };
+  }
+  return { name: "not-found" };
+}
+export const paths = {
+  list: (): string => "/",
+  game: (id: string): string => `/games/${encodeURIComponent(id)}`,
+  play: (id: string): string => `/games/${encodeURIComponent(id)}/play`,
+  myGames: (): string => "/my/games",
+  newGame: (): string => "/my/games/new",
+  newVersion: (id: string): string => `/my/games/${encodeURIComponent(id)}/versions/new`,
+  login: (next: string): string => `/login?${new URLSearchParams({ next: safeNext(next) })}`,
+  account: (): string => "/account",
+};
+export function navigate(path: string, replace = false): void {
+  if (replace) history.replaceState(null, "", path);
+  else history.pushState(null, "", path);
+  window.dispatchEvent(new Event(ROUTE_EVENT));
+  if (!replace) window.scrollTo(0, 0);
+}
+export function currentPath(): string {
+  return location.pathname + location.search;
+}
+/**
+ * Current route. `onNavigate` runs synchronously when the route changes, before any state that
+ * the navigating code sets afterwards, so a notice set right after `navigate()` survives it.
+ */
+export function useRoute(onNavigate?: (next: Route) => void): Route {
+  const read = (): Route => parseRoute(location.pathname, location.search);
+  const [route, setRoute] = useState<Route>(read);
+  const callback = useRef(onNavigate);
+  callback.current = onNavigate;
+  useEffect(() => {
+    const update = (): void => {
+      const next = read();
+      callback.current?.(next);
+      setRoute(next);
+    };
+    window.addEventListener("popstate", update);
+    window.addEventListener(ROUTE_EVENT, update);
+    return (): void => {
+      window.removeEventListener("popstate", update);
+      window.removeEventListener(ROUTE_EVENT, update);
+    };
+  }, []);
+  return route;
+}
+/** Where to return after an OAuth login that leaves the page (DEC-0231: login, then back). */
+const RETURN_KEY = "zm-login-return";
+export function rememberReturn(next: string): void {
+  try { sessionStorage.setItem(RETURN_KEY, safeNext(next)); } catch { /* Storage may be blocked; the user lands on the list. */ }
+}
+export function takeReturn(): string | null {
+  try {
+    const value = sessionStorage.getItem(RETURN_KEY);
+    sessionStorage.removeItem(RETURN_KEY);
+    return value ? safeNext(value) : null;
+  } catch { return null; }
+}
+export function Link({ to, children, className, ariaCurrent }: {
+  to: string;
+  children: React.ReactNode;
+  className?: string;
+  ariaCurrent?: boolean;
+}): React.JSX.Element {
+  return <a href={to} className={className} aria-current={ariaCurrent ? "page" : undefined} onClick={event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(to);
+  }}>{children}</a>;
+}

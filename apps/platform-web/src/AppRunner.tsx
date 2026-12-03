@@ -9,6 +9,7 @@ export function AppRunner({
   windowed = false,
   active: focused = true,
   authorizationRevision = 0,
+  closeLabel = "앱 종료",
 }: {
   session: AppSessionView;
   user: UserView;
@@ -16,6 +17,8 @@ export function AppRunner({
   windowed?: boolean;
   active?: boolean;
   authorizationRevision?: number;
+  /** Label of the close button in the full-page (not windowed) runner. */
+  closeLabel?: string;
 }): React.JSX.Element {
   const frame = useRef<HTMLIFrameElement>(null);
   const closeRef = useRef(onClose);
@@ -136,7 +139,7 @@ export function AppRunner({
           }}
           disabled={closing}
         >
-          앱 종료
+          {closeLabel}
         </button>}
       </header>
       {session.isPreview && (
