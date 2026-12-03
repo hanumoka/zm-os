@@ -116,6 +116,13 @@ export default tseslint.config(
     },
   },
 
+  // platform-web은 Next.js가 아닌 Vite 앱이라 next/image가 없다. 게임 소개 그림은
+  // 우리 API origin에서 그대로 <img>로 보여 준다(zm-docs DEC-0268).
+  {
+    files: ['apps/platform-web/**/*.{ts,tsx}'],
+    rules: { '@next/next/no-img-element': 'off' },
+  },
+
   // packages/ipc는 postMessage를 실제로 구현하는 곳이다 — 금지 대상이 아니다.
   {
     files: ['packages/ipc/**/*.ts'],

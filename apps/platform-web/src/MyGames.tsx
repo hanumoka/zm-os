@@ -6,12 +6,15 @@ import { Empty, Field, Status } from "./components";
 import { Link, currentPath, paths } from "./router";
 import type { AppVersion, ManagedApp, RunAction } from "./types";
 import { VersionPreview } from "./VersionPreview";
+import { GamePageImages } from "./GamePageImages";
+import { GAME_TEXT_MAX } from "@zm/platform-contracts";
 const checking = ["pending", "queued", "running"];
 /**
  * The owner's games (zm-docs DEC-0252, S14, DEC-0274 step 4): each version's state, preview of
  * unpublished versions by the owner only, direct publication while review is off, unpublish and
- * publish again (DEC-0257, DEC-0259), game info edit (DEC-0259), immediate delete (DEC-0258) and the
- * operator's stop reason (DEC-0255).
+ * publish again (DEC-0257, DEC-0259), game info edit (DEC-0259), immediate delete (DEC-0258), the
+ * operator's stop reason (DEC-0255) and the game page items: controls, cover, screenshots and each
+ * version's update notes (DEC-0268).
  */
 export function MyGames({
   user,
@@ -105,7 +108,7 @@ function MyGame({
   const [versions, setVersions] = useState<AppVersion[]>([]);
   const [loadError, setLoadError] = useState("");
   const [tick, setTick] = useState(0);
-  const [panel, setPanel] = useState<"none" | "info" | "delete">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "images" | "delete">("none");
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const stopped = game.availability !== "allowed";
   const unpublished = !game.published && Boolean(game.currentVersionId);
@@ -158,6 +161,8 @@ function MyGame({
           )}
           <button type="button" aria-expanded={panel === "info"} disabled={busy}
             onClick={() => setPanel(panel === "info" ? "none" : "info")}>게임 정보 수정</button>
+          <button type="button" aria-expanded={panel === "images"} disabled={busy}
+            onClick={() => setPanel(panel === "images" ? "none" : "images")}>소개 그림 관리</button>
           <button type="button" className="danger" aria-expanded={panel === "delete"} disabled={busy}
             onClick={() => { setDeleteConfirmed(false); setPanel(panel === "delete" ? "none" : "delete"); }}>게임 삭제</button>
         </div>
@@ -170,15 +175,19 @@ function MyGame({
             await api(`/developer/apps/${game.id}/info`, "PUT", {
               name: String(values.get("name") ?? "").trim(),
               description: String(values.get("description") ?? "").trim(),
+              controls: String(values.get("controls") ?? "").trim(),
               revision: game.revision,
             });
             setPanel("none");
-          }, "게임 정보를 고쳤습니다. 모든 버전에 같은 이름과 설명이 보입니다.");
+          }, "게임 정보를 고쳤습니다. 모든 버전에 같은 이름·설명·조작법이 보입니다.");
         }}>
           <Field label="게임 이름"><input name="name" required maxLength={60} defaultValue={game.name} /></Field>
           <Field label="게임 설명">
             <textarea key={versions.length} name="description" required maxLength={2000} rows={4}
               defaultValue={(versions.find(version => version.id === game.currentVersionId) ?? versions[0])?.manifest?.description ?? ""} />
+          </Field>
+          <Field label="조작법" hint="예: 방향키로 움직이고 스페이스로 뜁니다. 비워 두면 소개에 나오지 않습니다.">
+            <textarea name="controls" maxLength={GAME_TEXT_MAX} rows={3} defaultValue={game.controls ?? ""} />
           </Field>
           {(stopped || !game.published) && <p className="muted">지금은 공개되어 있지 않아, 고친 정보는 공개할 때 보입니다.</p>}
           <div className="actions">
@@ -186,6 +195,9 @@ function MyGame({
             <button type="button" onClick={() => setPanel("none")}>취소</button>
           </div>
         </form>
+      )}
+      {panel === "images" && !game.closed && (
+        <GamePageImages gameId={game.id} gameName={game.name} revision={revision} busy={busy} run={run} />
       )}
       {panel === "delete" && !game.closed && (
         <section className="delete-confirm" role="group" aria-label={`${game.name} 삭제 확인`}>
@@ -227,6 +239,9 @@ function MyGame({
                 {version.validationStatus !== "passed" && <Status value={version.validationStatus} />}
                 {reviewOn && <Status value={version.reviewStatus} />}
                 {version.validationError && <p className="error-text">{version.validationError}</p>}
+                {version.updateNotes && (
+                  <p className="version-notes"><span className="muted">업데이트 내용:</span> <span className="preserve-lines">{version.updateNotes}</span></p>
+                )}
                 {version.reason && <p>검수 안내: {version.reason}</p>}
                 {!reviewOn && !version.noPaymentsAdsConfirmedBy && (
                   <p className="muted">올릴 때 유료 판매·광고 없음을 확인하지 않은 버전이라 공개할 수 없습니다.</p>

@@ -21,6 +21,8 @@ export interface ManagedApp {
   closed?: boolean;
   /** Operator's reason while the game is stopped; sent to the owner only (DEC-0255). */
   stopReason?: string | null;
+  /** How to play (DEC-0268); game-wide plain text. */
+  controls?: string;
 }
 export interface AppVersion {
   id: string;
@@ -33,6 +35,8 @@ export interface AppVersion {
   /** Owner's own "no paid sale/ads" confirmation (DEC-0252); not a platform check. */
   noPaymentsAdsConfirmedBy?: string | null;
   publishedWithoutReviewAt?: string | null;
+  /** What changed in this version (DEC-0268); the game page shows the public version's notes. */
+  updateNotes?: string;
 }
 export interface DeletionRequest {
   id: string;

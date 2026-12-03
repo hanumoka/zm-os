@@ -63,13 +63,15 @@ export async function api<T>(
   body?: unknown,
   secret?: string,
   timeoutMs = 15000,
+  /** Type of a File body; game ZIPs are the default. */
+  fileType = "application/zip",
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (csrf && method !== "GET") headers["X-CSRF-Token"] = csrf;
   if (secret) headers.Authorization = `Bearer ${secret}`;
   if (body !== undefined)
     headers["Content-Type"] =
-      body instanceof File ? "application/zip" : "application/json";
+      body instanceof File ? fileType : "application/json";
   const response = await fetch(`/v1${path}`, {
     method,
     headers,
@@ -95,6 +97,18 @@ export async function api<T>(
     );
   }
   return data as T;
+}
+/**
+ * Game page image upload (zm-docs DEC-0268). The server checks the content again; the declared type
+ * only has to be one of the accepted ones.
+ */
+export function uploadGameImage<T>(
+  gameId: string,
+  kind: "cover" | "screenshot",
+  file: File,
+): Promise<T> {
+  const query = new URLSearchParams({ kind, rightsConfirmed: "true" });
+  return api<T>(`/developer/apps/${gameId}/images?${query}`, "POST", file, undefined, 60000, file.type);
 }
 export function errorMessage(error: unknown): string {
   if (
