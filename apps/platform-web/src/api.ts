@@ -22,6 +22,8 @@ const userMessages: Record<string, string> = {
   VERSION_NOT_APPROVED: "검수에서 승인된 버전만 공개할 수 있습니다.",
   VERSION_NOT_READY: "아직 번들 검사가 끝나지 않았습니다.",
   PUBLICATION_BLOCKED: "앱 운영 상태를 확인한 후 공개할 수 있습니다.",
+  PREVIEW_BLOCKED: "운영자가 중지했거나 종료된 게임은 실행할 수 없습니다.",
+  OPERATOR_REQUIRED: "운영자만 처리할 수 있습니다.",
   OAUTH_NOT_CONFIGURED:
     "이 환경에는 실제 로그인 제공자 설정이 아직 준비되지 않았습니다.",
 };

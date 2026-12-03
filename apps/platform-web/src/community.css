@@ -271,3 +271,59 @@
   margin: 0.5rem 0;
   padding-left: 1.2rem;
 }
+/* Operator screen (zm-docs DEC-0274 step 5). */
+.operator-section {
+  margin: 0 0 2.5rem;
+}
+.operator-search {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin: 0.8rem 0 1rem;
+}
+.operator-search input {
+  flex: 1;
+  max-width: 420px;
+  min-height: 44px;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid #c9d5e8;
+  border-radius: 8px;
+  background: #fff;
+}
+.operator-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.operator-item {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1rem 1.2rem;
+  margin-bottom: 1rem;
+}
+.operator-item h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.operator-item p {
+  overflow-wrap: anywhere;
+}
+.operator-action {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+}
+.operator-action .field {
+  flex: 1;
+  min-width: 240px;
+  margin: 0;
+}
+.operator-action textarea {
+  width: 100%;
+}
+.operator-history ol {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}

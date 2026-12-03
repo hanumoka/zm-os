@@ -97,11 +97,6 @@ try {
   await first.frame.getByRole('button', { name: '불러오기', exact: true }).click();
   assert.equal(await first.frame.locator('#note').inputValue(), 'Alice external private ' + appId);
   await first.page.screenshot({ path: path.join(output, 'platform-external.png'), fullPage: true });
-  const beforeStop = (await admin.call('/developer/apps')).find(item => item.id === appId);
-  await admin.call(`/operator/apps/${appId}/availability`, 'PUT', { status: 'normal_suspended', reason: '일반 중지 경계 시험', revision: beforeStop.revision });
-  await first.frame.getByRole('button', { name: '불러오기', exact: true }).click();
-  await first.frame.locator('#status').filter({ hasText: '서버에서 읽었습니다' }).waitFor();
-  await alice.call('/app-sessions', 'POST', { appId }, 403);
   // Keep the existing Bob frame momentarily to observe a real external server rejection before the host's next poll closes it.
   const bobFrame = second.page.frames().find(frame => frame.url().includes('/apps/'));
   assert.ok(bobFrame);
@@ -123,11 +118,15 @@ try {
     await second.frame.locator('#status').filter({ hasText: '권한을 확인하지 못했습니다' }).waitFor({ timeout: 1000 }); externalRejected = true;
   } catch { /* Host polling can close the frame first; independent API checks below still verify revocation. */ }
   await second.page.locator('iframe').waitFor({ state: 'detached', timeout: 10000 });
-  const normal = (await admin.call('/developer/apps')).find(item => item.id === appId);
-  await admin.call(`/operator/apps/${appId}/availability`, 'PUT', { status: 'emergency_suspended', reason: '긴급 중지 경계 시험', revision: normal.revision });
+  // zm-docs DEC-0253: the one operator stop ends Alice's open run and its external token, and refuses new runs.
+  const beforeStop = (await admin.call('/developer/apps')).find(item => item.id === appId);
+  await admin.call(`/operator/apps/${appId}/availability`, 'PUT', { status: 'stopped', reason: '운영자 중지 경계 시험', revision: beforeStop.revision });
+  const afterStop = await fetch('http://127.0.0.1:4320/note', { headers: { authorization: 'Bearer ' + first.sessionToken } });
+  assert.equal(afterStop.status, 403);
+  await alice.call('/app-sessions', 'POST', { appId }, 403);
   await first.page.locator('iframe').waitFor({ state: 'detached', timeout: 10000 });
   assert.deepEqual(pageErrors, []);
-  await writeFile(path.join(output, 'platform-external-result.json'), JSON.stringify({ passed: true, appId, versionId: version.id, checks: ['upload-worker-review-publish', 'prior-consent-and-browser-sdk', 'external-pkce-exchange', 'app-user-identity-isolation', 'separate-server-database', 'normal-stop-existing-request', 'normal-stop-denies-new-session', 'external-request-before-revocation-200', 'external-request-after-revocation-403', 'consent-revoke-closes-host', 'emergency-stop-closes-host'], admittedBeforeRevocationAt: admitted.admittedAt, externalRejectionObservedInFrame: externalRejected, pageErrors }, null, 2));
+  await writeFile(path.join(output, 'platform-external-result.json'), JSON.stringify({ passed: true, appId, versionId: version.id, checks: ['upload-worker-review-publish', 'prior-consent-and-browser-sdk', 'external-pkce-exchange', 'app-user-identity-isolation', 'separate-server-database', 'external-request-before-revocation-200', 'external-request-after-revocation-403', 'consent-revoke-closes-host', 'operator-stop-revokes-external-token', 'operator-stop-denies-new-session', 'operator-stop-closes-host'], admittedBeforeRevocationAt: admitted.admittedAt, externalRejectionObservedInFrame: externalRejected, pageErrors }, null, 2));
   process.stdout.write('PASS: platform and developer-operated external API browser flow\n');
 } catch (error) {
   if (browser) {

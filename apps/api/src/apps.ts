@@ -2,6 +2,7 @@ import { randomUUID, createHmac } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { Request } from "express";
 import type {
+  AppAvailability,
   AppManifest,
   AppSessionView,
   AppView,
@@ -20,7 +21,7 @@ export interface AppRow {
   owner_id: string;
   name: string;
   published: boolean;
-  availability: string;
+  availability: AppAvailability;
   current_version_id: string | null;
   revision: number;
   closure: string;
@@ -204,6 +205,35 @@ export async function store(
 /** A game the public may see: a published, not stopped, not closed, not deleted member game with a released version. */
 const PUBLIC_GAME_SQL = `(a.app_type='developer' AND a.published AND a.availability='allowed' AND a.closure<>'closed' AND a.deleted_at IS NULL AND ${RELEASED_VERSION_SQL})`;
 const GAME_UNAVAILABLE = "이용할 수 없는 게임입니다.";
+/** Whether the public list and page show this game now; checked again when an operator unstops it (DEC-0254 5). */
+export async function isPublicGame(db: PoolClient, id: string): Promise<boolean> {
+  return Boolean(
+    await one(
+      db,
+      `SELECT 1 FROM apps a JOIN versions v ON v.id=a.current_version_id WHERE a.id=$1 AND ${PUBLIC_GAME_SQL}`,
+      [id],
+    ),
+  );
+}
+/**
+ * Ends every issued run grant of a game: play sessions, exchanged app tokens and unused
+ * authorization codes. Open play screens close at their next check (DEC-0253 2, DEC-0258 4).
+ */
+export async function endRunGrants(db: PoolClient, appId: string): Promise<number> {
+  const sessions = await db.query(
+    "UPDATE app_sessions SET status='revoked' WHERE app_id=$1 AND status='active'",
+    [appId],
+  );
+  await db.query(
+    "DELETE FROM app_tokens WHERE session_id IN(SELECT id FROM app_sessions WHERE app_id=$1)",
+    [appId],
+  );
+  await db.query(
+    "DELETE FROM auth_codes WHERE session_id IN(SELECT id FROM app_sessions WHERE app_id=$1)",
+    [appId],
+  );
+  return sessions.rowCount ?? 0;
+}
 interface PublicGameRow {
   id: string;
   manifest: AppManifest;
@@ -264,7 +294,7 @@ export async function validSession(
 ): Promise<SessionRow> {
   const session = await one<SessionRow>(
     db,
-    `SELECT s.*,v.manifest FROM app_sessions s JOIN versions v ON v.id=s.version_id JOIN users u ON u.id=s.user_id JOIN apps a ON a.id=s.app_id LEFT JOIN consents c ON c.user_id=s.user_id AND c.app_id=s.app_id JOIN web_sessions w ON w.hash=s.web_hash WHERE s.id=$1 AND s.status='active' AND s.expires_at>now() AND w.expires_at>now() AND NOT w.restricted AND u.status='active' AND a.availability<>'emergency_suspended' AND a.closure<>'closed' AND a.deleted_at IS NULL AND ((NOT s.is_preview AND c.revoked_at IS NULL AND c.fingerprint=s.fingerprint) OR (s.is_preview AND (u.operator OR a.owner_id=u.id)))`,
+    `SELECT s.*,v.manifest FROM app_sessions s JOIN versions v ON v.id=s.version_id JOIN users u ON u.id=s.user_id JOIN apps a ON a.id=s.app_id LEFT JOIN consents c ON c.user_id=s.user_id AND c.app_id=s.app_id JOIN web_sessions w ON w.hash=s.web_hash WHERE s.id=$1 AND s.status='active' AND s.expires_at>now() AND w.expires_at>now() AND NOT w.restricted AND u.status='active' AND a.availability='allowed' AND a.closure<>'closed' AND a.deleted_at IS NULL AND ((NOT s.is_preview AND c.revoked_at IS NULL AND c.fingerprint=s.fingerprint) OR (s.is_preview AND (u.operator OR a.owner_id=u.id)))`,
     [id],
   );
   ensure(
@@ -357,8 +387,9 @@ export async function preview(
     "VERSION_NOT_FOUND",
   );
   ensure(version.validation_status === "passed", 409, "VERSION_NOT_READY");
+  // DEC-0253 3, DEC-0259 3: an operator stop blocks every version of the game, owner previews included.
   ensure(
-    app.availability !== "emergency_suspended" && app.closure !== "closed",
+    app.availability === "allowed" && app.closure !== "closed",
     409,
     "PREVIEW_BLOCKED",
   );

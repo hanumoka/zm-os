@@ -188,7 +188,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       await alice.ok(`/developer/apps/${app.id}/publication`,'PUT',{published:false,revision:(await state()).revision});
       assert.deepEqual(await bob.ok('/me/apps'),[]);
       await alice.ok(`/developer/apps/${app.id}/publication`,'PUT',{published:true,revision:(await state()).revision});
-      await availability('normal_suspended');
+      await availability('stopped');
       assert.equal((await bob.ok<Array<AppView&{available:boolean}>>('/me/apps'))[0]!.available,false);
       assert.equal((await bob.call('/app-sessions','POST',{appId:app.id})).status,403);
       await db.migrate();await db.migrate();
@@ -221,7 +221,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       assert.notEqual(await consent(bob),fingerprint);assert.equal((await bob.call(`/app-sessions/${running.id}`)).status,403);
       running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:app.id});assert.equal(running.versionId,v3);
     });
-    await t.test('다른 앱 자격의 코드 교환·권한 조회 거부와 긴급 중지 권한 소멸',async()=>{
+    await t.test('다른 앱 자격의 코드 교환·권한 조회 거부와 운영자 중지 권한 소멸 (DEC-0253)',async()=>{
       const otherVersion=await upload(other.id);await approve(otherVersion);await release(other.id,otherVersion);await consent(bob,other.id);
       const secondRun=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:other.id});assert.notEqual(secondRun.appUserId,running.appUserId);
       const headers=async(id:string)=>{const credential=await alice.ok<{secret:string}>(`/developer/apps/${id}/credentials`,'POST',{});return {Authorization:'Basic '+Buffer.from(id+':'+credential.secret).toString('base64')};};
@@ -234,9 +234,9 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       for(const field of ['userId','name','email','provider','providers'])assert.equal(Object.hasOwn(token,field),false);
       assert.equal((await guest.ok<{active:boolean}>('/app-auth/introspect','POST',{token:token.token},otherAuth)).active,false);
       assert.equal((await guest.ok<{active:boolean}>('/app-auth/introspect','POST',{token:token.token},firstAuth)).active,true);
-      await availability('emergency_suspended');assert.equal((await guest.ok<{active:boolean}>('/app-auth/introspect','POST',{token:token.token},firstAuth)).active,false);
+      await availability('stopped');assert.equal((await guest.ok<{active:boolean}>('/app-auth/introspect','POST',{token:token.token},firstAuth)).active,false);
       assert.equal((await alice.call(`/developer/apps/${app.id}/publication`,'PUT',{published:true,revision:(await state()).revision})).status,409);
-      assert.equal((await state()).availability,'emergency_suspended');await availability('allowed');
+      assert.equal((await state()).availability,'stopped');await availability('allowed');
     });
     await t.test('승인 취소 사유·기존 앱 유지·취소 뒤에도 등록·제출·재공개 허용(DEC-0180)·재승인과 앱 중지는 독립',async()=>{
       running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:app.id});
@@ -251,13 +251,14 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       await alice.ok(`/developer/apps/${other.id}/publication`,'PUT',{published:false,revision:(await state(other.id)).revision});
       await alice.ok(`/developer/apps/${other.id}/publication`,'PUT',{published:true,revision:(await state(other.id)).revision});
       await alice.ok(`/developer/apps/${other.id}/publication`,'PUT',{published:false,revision:(await state(other.id)).revision});
-      await availability('normal_suspended');
+      await availability('stopped');
       const application=await alice.ok<{id:string}>('/developer/applications','POST',{displayName:'웹 시험 개발자',email:'new-contact@example.test',description:'연락 정보 수정'});
       assert.equal((await alice.ok<DeveloperProfileView>('/developer/profile')).status,'revoked');
       await owner.ok(`/operator/developer-applications/${application.id}/decisions`,'POST',{decision:'approved',reason:'연락 정보 재확인'});
       assert.deepEqual(await alice.ok('/developer/profile'),{status:'approved',reason:''});
-      assert.equal((await state()).availability,'normal_suspended');assert.equal((await bob.call('/app-sessions','POST',{appId:app.id})).status,403);
-      await bob.ok(`/app-sessions/${running.id}`);
+      assert.equal((await state()).availability,'stopped');assert.equal((await bob.call('/app-sessions','POST',{appId:app.id})).status,403);
+      // DEC-0253: the one stop kind also ends the play that was running before it.
+      assert.equal((await bob.call(`/app-sessions/${running.id}`)).status,403);
     });
     await t.test('기존 취소 사유 마이그레이션·반복 실행과 재승인 사유 초기화',async()=>{
       await owner.ok(`/operator/developers/${aliceUser.id}/revoke`,'POST',{reason:'이전 스키마 취소 기록'});
@@ -270,12 +271,12 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
     });
     await t.test('계정 정지 해제로 개발자 취소·앱 중지·철회 상태가 복구되지 않음',async()=>{
       await availability('allowed');await consent(alice);
-      await alice.ok(`/me/app-consents/${app.id}`,'DELETE');await availability('normal_suspended');
+      await alice.ok(`/me/app-consents/${app.id}`,'DELETE');await availability('stopped');
       await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'suspended',reason:'독립 상태 확인'});
       await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'active',reason:'계정만 해제'});
       assert.equal((await alice.call('/developer/profile')).status,403);
       await alice.login('alice');assert.equal((await alice.ok<DeveloperProfileView>('/developer/profile')).status,'revoked');
-      assert.equal((await state()).availability,'normal_suspended');
+      assert.equal((await state()).availability,'stopped');
       assert.ok((await alice.ok<AppConsentView[]>('/me/app-consents')).find(item=>item.appId===app.id)?.revokedAt);
       assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM consents WHERE user_id=$1 AND app_id=$2 AND revoked_at IS NULL",[aliceUser.id,app.id])).rows[0].n,0);
       assert.equal((await alice.call('/app-sessions','POST',{appId:app.id})).status,403);

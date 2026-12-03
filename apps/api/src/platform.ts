@@ -7,6 +7,7 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { GameBundleError, limitError, readGameBundle } from "@zm/cli";
 import {
+  appAvailabilities,
   appTypeSchema,
   checkCreatorName,
   gameVersionInputSchema,
@@ -25,6 +26,7 @@ import { EmailAuth, isEmailRoute } from "./email-auth.js";
 import { mailboxUrl } from "./mail.js";
 import { cloudRequest, clearCloud } from "./cloud.js";
 import { queueDeletedGameFiles } from "./game-files.js";
+import { operatorGames, operatorMembers } from "./operator.js";
 import type { Config } from "./config.js";
 import {
   ApiError,
@@ -73,6 +75,8 @@ import {
   sessionView,
   exchange,
   introspect,
+  endRunGrants,
+  isPublicGame,
 } from "./apps.js";
 
 const reviewSchema = z
@@ -1189,13 +1193,13 @@ export class Platform {
       return { ok: true };
     }
     if (method === "GET" && path === "/developer/apps")
-      // Deleted games leave the owner's list (DEC-0258). A stopped game carries the operator's
-      // reason, which only the owner and operators see (DEC-0255 2-3).
+      // Deleted games leave the owner's list (DEC-0258). A stopped game carries the reason of the
+      // latest stop record (a former stop kind too), which only the owner and operators see (DEC-0255 2-3).
       return (
         await db.query(
           `SELECT apps.*,closure='requested' AS closure_requested,closure='closed' AS closed,
             CASE WHEN availability<>'allowed' THEN (SELECT e.detail->>'reason' FROM audit_events e
-              WHERE e.action='app.availability' AND e.target_id=apps.id::text
+              WHERE e.action='app.availability' AND e.target_id=apps.id::text AND e.detail->>'status'<>'allowed'
               ORDER BY e.created_at DESC,e.id DESC LIMIT 1) END AS stop_reason
            FROM apps WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY name`,
           [a.id],
@@ -1253,25 +1257,14 @@ export class Platform {
         [app.id],
       );
       // 4) No new launches, and issued run grants end now: open play screens close at their next check.
-      const sessions = await db.query(
-        "UPDATE app_sessions SET status='revoked' WHERE app_id=$1 AND status='active'",
-        [app.id],
-      );
-      await db.query(
-        "DELETE FROM app_tokens WHERE session_id IN(SELECT id FROM app_sessions WHERE app_id=$1)",
-        [app.id],
-      );
-      await db.query(
-        "DELETE FROM auth_codes WHERE session_id IN(SELECT id FROM app_sessions WHERE app_id=$1)",
-        [app.id],
-      );
+      const revokedSessions = await endRunGrants(db, app.id);
       await db.query("DELETE FROM version_uploads WHERE app_id=$1", [app.id]);
       // 5-6) Bundle file cleanup of every version starts without waiting; nothing else is removed.
       const versions = await queueDeletedGameFiles(db, app.id);
       await audit(db, a.id, "app.deleted", app.id, {
         published: app.published,
         availability: app.availability,
-        revokedSessions: sessions.rowCount ?? 0,
+        revokedSessions,
         versions,
       });
       return { ok: true };
@@ -1579,19 +1572,30 @@ export class Platform {
           "SELECT *,closure='requested' AS closure_requested,closure='closed' AS closed FROM apps ORDER BY name",
         )
       ).rows.map(camel);
+    if (method === "GET" && path === "/operator/games")
+      return operatorGames(db, String(req.query.q ?? ""));
     if (
       method === "PUT" &&
       segments[0] === "operator" &&
       segments[1] === "apps" &&
-      segments[3] === "availability"
+      segments[3] === "availability" &&
+      segments.length === 4
     ) {
+      // DEC-0253: one stop kind. The former kinds are refused rather than mapped, because a caller
+      // asking for the old "normal" stop expects running plays to continue, which no longer holds.
+      const requested = z.object({ status: z.unknown() }).passthrough().safeParse(body);
+      ensure(
+        !requested.success ||
+          !["normal_suspended", "emergency_suspended"].includes(String(requested.data.status)),
+        400,
+        "STOP_KIND_REMOVED",
+        "운영자 중지는 한 종류입니다. 중지는 stopped, 해제는 allowed로 요청하세요.",
+      );
+      // DEC-0255 1: a stop without a reason is refused and changes nothing. Unstopping keeps its
+      // reason too, so the history says why the game came back.
       const data = z
         .object({
-          status: z.enum([
-            "allowed",
-            "normal_suspended",
-            "emergency_suspended",
-          ]),
+          status: z.enum(appAvailabilities),
           reason: reasonSchema,
           revision: revisionSchema,
         })
@@ -1603,17 +1607,24 @@ export class Platform {
         409,
         "REVISION_CONFLICT",
       );
+      ensure(
+        app.availability !== data.status,
+        409,
+        data.status === "stopped" ? "ALREADY_STOPPED" : "NOT_STOPPED",
+        data.status === "stopped" ? "이미 중지된 게임입니다." : "중지된 게임이 아닙니다.",
+      );
       await db.query(
         "UPDATE apps SET availability=$1,revision=revision+1 WHERE id=$2",
         [data.status, app.id],
       );
-      if (data.status === "emergency_suspended")
-        await db.query(
-          "UPDATE app_sessions SET status='revoked' WHERE app_id=$1",
-          [app.id],
-        );
-      await audit(db, a.id, "app.availability", app.id, data);
-      return { ok: true };
+      // DEC-0253 2: no new grants (checked on every launch, preview and grant use), issued grants end
+      // now and open play screens close at their next check. Nothing is deleted (DEC-0253 4).
+      const revokedSessions =
+        data.status === "stopped" ? await endRunGrants(db, app.id) : 0;
+      await audit(db, a.id, "app.availability", app.id, { ...data, revokedSessions });
+      // DEC-0254 5, DEC-0259 5: unstopping changes nothing else. The game is public again only if the
+      // current publication conditions hold (owner still publishing, released version, not deleted).
+      return { ok: true, availability: data.status, public: await isPublicGame(db, app.id) };
     }
     if (
       method === "POST" &&
@@ -1635,6 +1646,8 @@ export class Platform {
       await audit(db, a.id, "app.closure_confirmed", app.id, data);
       return { ok: true };
     }
+    if (method === "GET" && path === "/operator/members")
+      return operatorMembers(db, String(req.query.q ?? ""));
     if (method === "GET" && path === "/operator/users")
       return (
         await db.query(
@@ -1661,6 +1674,13 @@ export class Platform {
         [id],
       );
       ensure(target && target.status !== "withdrawn", 404, "NOT_FOUND");
+      // DEC-0271 1: each record in the history is a real change with its reason.
+      ensure(
+        target.status !== data.status,
+        409,
+        data.status === "suspended" ? "ALREADY_SUSPENDED" : "NOT_SUSPENDED",
+        data.status === "suspended" ? "이미 이용 정지된 계정입니다." : "이용 정지된 계정이 아닙니다.",
+      );
       if (target.operator && data.status === "suspended") {
         const count = await one<{ count: string }>(
           db,
@@ -1683,6 +1703,8 @@ export class Platform {
           [id],
         );
       }
+      // DEC-0271 3-5: the member's data and games are untouched. Their public games stay public and
+      // playable by others; an operator stops a game separately, and unsuspending lifts no game stop.
       await audit(db, a.id, "user.availability", id, data);
       return { ok: true };
     }

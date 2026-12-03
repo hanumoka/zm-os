@@ -1,4 +1,4 @@
-import type { AppManifest, AppType } from "@zm/platform-contracts";
+import type { AppAvailability, AppManifest, AppType } from "@zm/platform-contracts";
 export interface DeveloperApplication {
   id: string;
   userId: string;
@@ -14,7 +14,7 @@ export interface ManagedApp {
   ownerId: string;
   name: string;
   published: boolean;
-  availability: string;
+  availability: AppAvailability;
   revision: number;
   currentVersionId?: string;
   closureRequested?: boolean;
@@ -75,8 +75,7 @@ export const labels: Record<string, string> = {
   running: "검증 중",
   queued: "처리 대기",
   allowed: "허용",
-  normal_suspended: "일반 중지",
-  emergency_suspended: "긴급 중지",
+  stopped: "운영자 중지",
   processing: "처리 중",
   developer_reported_completed: "개발자 완료 보고",
   needs_attention: "확인 필요",
