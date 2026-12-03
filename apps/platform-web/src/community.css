@@ -327,3 +327,60 @@
   margin: 0.4rem 0 0;
   padding-left: 1.2rem;
 }
+
+/* Game page items (zm-docs DEC-0268). Images keep their own ratio inside a 16:9 frame. */
+img.game-thumb,
+img.game-hero {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+}
+.game-controls,
+.game-update-notes,
+.game-screenshots {
+  grid-column: 1 / -1;
+}
+.game-screenshots ul,
+.page-image-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  align-items: start;
+  gap: 0.8rem;
+}
+.game-screenshots img,
+.page-image-list img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: var(--soft);
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.page-image-list figure {
+  margin: 0;
+}
+.page-image-list figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-top: 0.3rem;
+}
+.page-images {
+  border-top: 1px solid var(--line);
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+}
+.page-images h3 {
+  margin: 0.4rem 0;
+  font-size: 1rem;
+}
+.version-notes {
+  margin: 0.3rem 0;
+}

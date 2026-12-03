@@ -90,6 +90,11 @@ export interface GameReviewSettingView {
   enabled: boolean;
   updatedAt: string | null;
 }
+/**
+ * Length cap for the plain-text game page items (controls, update notes). DEC-0268 leaves length
+ * and format open; this matches the existing description cap and allows no markup.
+ */
+export const GAME_TEXT_MAX = 2000;
 /** Game metadata sent with each new version (DEC-0264). The ZIP's manifest.json is never read. */
 export const gameVersionInputSchema = z
   .object({
@@ -111,6 +116,11 @@ export const gameVersionInputSchema = z
      * whenever it is sent, so a version uploaded while review is on can still be self-published later.
      */
     noPaymentsOrAdsConfirmed: z.literal(true).optional(),
+    /**
+     * What changed in this version (DEC-0268 1-5, 2). Kept per version; the game page shows the
+     * notes of the public version only. Plain text.
+     */
+    updateNotes: z.string().trim().max(GAME_TEXT_MAX).default(""),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -238,10 +248,66 @@ export interface PublicGameSummary {
   version: string;
   /** When the game last became public; the list is ordered by this, newest first. */
   publishedAt: string;
+  /**
+   * Cover image (DEC-0268 1-1), or null. A same-origin API path that serves the image only while
+   * the game is public, so a stopped or deleted game's images are not served (DEC-0254).
+   */
+  coverUrl: string | null;
 }
 /** Public game page. Unavailable games answer 404 GAME_UNAVAILABLE without any game data (DEC-0254). */
 export interface PublicGameView extends PublicGameSummary {
   description: string;
+  /** Screenshot URLs in upload order (DEC-0268 1-3). Same rule as `coverUrl`. */
+  screenshots: string[];
+  /** How to play, as the owner wrote it (DEC-0268 1-4). Plain text; empty when not written. */
+  controls: string;
+  /** Update notes of the public version only (DEC-0268 1-5). Empty when not written. */
+  updateNotes: string;
+}
+/**
+ * Game page images (zm-docs DEC-0268): one cover and screenshots up to an operator-set count.
+ * Raster formats only; the server checks the file signature, never the name or declared type alone.
+ * SVG is refused because it can carry scripts.
+ */
+export const GAME_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export type GameImageType = (typeof GAME_IMAGE_TYPES)[number];
+export const gameImageKinds = ["cover", "screenshot"] as const;
+export type GameImageKind = (typeof gameImageKinds)[number];
+/**
+ * DEC-0263 covers asset files and game bundles, not page images, and DEC-0268 leaves image size
+ * open. These are conservative implementation caps, not a product decision.
+ */
+export const GAME_IMAGE_LIMITS = {
+  /** Bytes of one uploaded image. */
+  bytes: 5 * 1024 * 1024,
+  /** Largest width or height in pixels, so a small file cannot expand into a huge picture. */
+  side: 4096,
+} as const;
+/** DEC-0268 1-3: the screenshot count is an operator setting; the first value is 5. */
+export const SCREENSHOT_LIMIT_DEFAULT = 5;
+/** Range an operator may set. The upper bound only keeps the setting sane. */
+export const SCREENSHOT_LIMIT_RANGE = { min: 1, max: 20 } as const;
+export interface ScreenshotLimitSettingView {
+  limit: number;
+  updatedAt: string | null;
+}
+/** One page image as its owner sees it in game management. */
+export interface GameImageView {
+  id: string;
+  kind: GameImageKind;
+  type: GameImageType;
+  bytes: number;
+  width: number;
+  height: number;
+  /** Owner-only URL; works in any game state but deleted. */
+  url: string;
+}
+/** `GET /developer/apps/:id/page`: the game page items the owner edits (S13, S14). */
+export interface GamePageItemsView {
+  controls: string;
+  cover: GameImageView | null;
+  screenshots: GameImageView[];
+  screenshotLimit: number;
 }
 /**
  * Operator game stop (zm-docs DEC-0253): one kind only. `stopped` ends new launches and owner

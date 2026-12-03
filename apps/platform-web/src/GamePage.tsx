@@ -13,7 +13,9 @@ export function GameUnavailable(): React.JSX.Element {
 }
 /**
  * Game page and share URL. Non-members read it; playing needs a login (DEC-0234, DEC-0231).
- * No report button in the first release (DEC-0256).
+ * No report button in the first release (DEC-0256). Page items (DEC-0268): cover, description,
+ * screenshots, controls and the public version's update notes. No video and no external embeds;
+ * every image comes from our API origin.
  */
 export function GamePage({
   id,
@@ -47,7 +49,11 @@ export function GamePage({
   const blocked = user?.status === "suspended" || user?.requiresReauth;
   return (
     <article className="game-page" aria-labelledby="game-title">
-      <div className="game-hero" aria-hidden="true">{game.name.slice(0, 1)}</div>
+      {game.coverUrl ? (
+        <img className="game-hero" src={game.coverUrl} alt={`${game.name} 대표 이미지`} decoding="async" />
+      ) : (
+        <div className="game-hero" aria-hidden="true">{game.name.slice(0, 1)}</div>
+      )}
       <div className="game-summary">
         <h1 id="game-title">{game.name}</h1>
         {game.creatorName && <p className="game-creator">제작자 <strong>{game.creatorName}</strong></p>}
@@ -83,6 +89,30 @@ export function GamePage({
         <h2 id="game-description-title">소개</h2>
         <p className="preserve-lines">{game.description}</p>
       </section>
+      {game.screenshots.length > 0 && (
+        <section className="game-screenshots" aria-labelledby="game-screenshots-title">
+          <h2 id="game-screenshots-title">스크린샷</h2>
+          <ul>
+            {game.screenshots.map((url, index) => (
+              <li key={url}>
+                <img src={url} alt={`${game.name} 스크린샷 ${index + 1}`} loading="lazy" decoding="async" />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {game.controls && (
+        <section className="game-controls" aria-labelledby="game-controls-title">
+          <h2 id="game-controls-title">조작법</h2>
+          <p className="preserve-lines">{game.controls}</p>
+        </section>
+      )}
+      {game.updateNotes && (
+        <section className="game-update-notes" aria-labelledby="game-update-notes-title">
+          <h2 id="game-update-notes-title">업데이트 내용 (버전 {game.version})</h2>
+          <p className="preserve-lines">{game.updateNotes}</p>
+        </section>
+      )}
     </article>
   );
 }

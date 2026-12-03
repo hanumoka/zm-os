@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import {
+  SCREENSHOT_LIMIT_RANGE,
+  type ScreenshotLimitSettingView,
+} from "@zm/platform-contracts";
 import type {
   OperatorGameView,
   OperatorHistoryEntry,
@@ -20,7 +24,8 @@ interface Props {
 /**
  * Minimal operator screen of the community (zm-docs DEC-0274 step 5): find a game and stop or
  * unstop it with a reason (DEC-0253, DEC-0255), find a member and suspend or unsuspend the account
- * with a reason (DEC-0271). The server checks the operator role on every request.
+ * with a reason (DEC-0271), and set the game page screenshot count (DEC-0268 1-3). The server checks
+ * the operator role on every request.
  */
 export function OperatorPage({ user, ready, revision, busy, run }: Props): React.JSX.Element {
   if (!ready) return <p role="status">불러오고 있습니다…</p>;
@@ -34,9 +39,10 @@ export function OperatorPage({ user, ready, revision, busy, run }: Props): React
     <>
       <div className="community-title">
         <h1>운영</h1>
-        <p>게임 중지와 계정 이용 정지를 처리합니다. 모든 처리에는 사유가 필요하며 기록으로 남습니다.</p>
+        <p>게임 중지와 계정 이용 정지, 게임 소개 설정을 처리합니다. 모든 처리에는 사유가 필요하며 기록으로 남습니다.</p>
       </div>
       <GameStops revision={revision} busy={busy} run={run} />
+      <ScreenshotLimit revision={revision} busy={busy} run={run} />
       <MemberSuspensions self={user.id} revision={revision} busy={busy} run={run} />
     </>
   );
@@ -161,6 +167,45 @@ function GameStops({ revision, busy, run }: { revision: number; busy: boolean; r
               ))}
             </ul>
           )}
+    </section>
+  );
+}
+/** DEC-0268 1-3: the most screenshots a game page may have. Applies to uploads made afterwards. */
+function ScreenshotLimit({ revision, busy, run }: { revision: number; busy: boolean; run: RunAction }): React.JSX.Element {
+  const [setting, setSetting] = useState<ScreenshotLimitSettingView | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    void api<ScreenshotLimitSettingView>("/operator/settings/game-screenshot-limit")
+      .then(found => { if (current) { setSetting(found); setError(""); } })
+      .catch(e => { if (current) setError(errorMessage(e)); });
+    return (): void => { current = false; };
+  }, [revision]);
+  return (
+    <section className="operator-section" aria-labelledby="operator-screenshots">
+      <h2 id="operator-screenshots">게임 소개 스크린샷 장수</h2>
+      {error && <p role="alert" className="error-text">{error}</p>}
+      {setting && (
+        <form key={setting.limit} className="operator-action" aria-label="스크린샷 장수 바꾸기" onSubmit={e => {
+          e.preventDefault();
+          const values = new FormData(e.currentTarget);
+          void run(() => api("/operator/settings/game-screenshot-limit", "PUT", {
+            limit: Number(values.get("limit")),
+            reason: String(values.get("reason") ?? "").trim(),
+          }), "스크린샷 장수를 바꿨습니다.");
+        }}>
+          <p className="muted">
+            지금 게임마다 최대 <strong>{setting.limit}장</strong>. 바꾼 뒤에 올리는 스크린샷부터 적용하며, 줄여도 이미 올린 것은 지우지 않습니다.
+          </p>
+          <Field label="최대 장수">
+            <input type="number" name="limit" required min={SCREENSHOT_LIMIT_RANGE.min} max={SCREENSHOT_LIMIT_RANGE.max} defaultValue={setting.limit} />
+          </Field>
+          <Field label="바꾸는 사유">
+            <textarea name="reason" required maxLength={2000} rows={2} />
+          </Field>
+          <button type="submit" disabled={busy}>장수 바꾸기</button>
+        </form>
+      )}
     </section>
   );
 }

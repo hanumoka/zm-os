@@ -16,6 +16,7 @@ import { ensure, hash, secret, equal } from "./common.js";
 import { challenge, type Actor } from "./auth.js";
 import type { Config } from "./config.js";
 import { queueDeletedGameFiles } from "./game-files.js";
+import { publicImageUrl } from "./game-images.js";
 
 export interface AppRow {
   id: string;
@@ -258,10 +259,17 @@ interface PublicGameRow {
   manifest: AppManifest;
   published_at: Date | null;
   creator_name: string | null;
+  cover_id: string | null;
+  controls: string;
+  /** Notes of the public version `v` only (DEC-0268 1-5); other versions' notes are never read here. */
+  update_notes: string;
 }
-/** Columns for PublicGameRow; the creator name is read live, so a rename shows everywhere (DEC-0280 3). */
+/**
+ * Columns for PublicGameRow; the creator name is read live, so a rename shows everywhere (DEC-0280 3).
+ * Page items come from the game and its public version only (DEC-0268 4).
+ */
 const PUBLIC_GAME_COLUMNS =
-  "a.id,v.manifest,a.published_at,u.creator_name FROM apps a JOIN versions v ON v.id=a.current_version_id JOIN users u ON u.id=a.owner_id";
+  "a.id,v.manifest,a.published_at,u.creator_name,a.controls,v.update_notes,(SELECT i.id FROM game_images i WHERE i.app_id=a.id AND i.kind='cover') AS cover_id FROM apps a JOIN versions v ON v.id=a.current_version_id JOIN users u ON u.id=a.owner_id";
 function publicSummary(row: PublicGameRow): PublicGameSummary {
   return {
     id: row.id,
@@ -269,6 +277,7 @@ function publicSummary(row: PublicGameRow): PublicGameSummary {
     creatorName: row.creator_name,
     version: row.manifest.version,
     publishedAt: (row.published_at ?? new Date(0)).toISOString(),
+    coverUrl: row.cover_id ? publicImageUrl(row.id, row.cover_id) : null,
   };
 }
 /**
@@ -304,7 +313,19 @@ export async function publicGame(
       )
     : undefined;
   ensure(row, 404, "GAME_UNAVAILABLE", GAME_UNAVAILABLE);
-  return { ...publicSummary(row), description: row.manifest.description };
+  const screenshots = (
+    await db.query<{ id: string }>(
+      "SELECT id FROM game_images WHERE app_id=$1 AND kind='screenshot' ORDER BY created_at,id",
+      [row.id],
+    )
+  ).rows.map((image) => publicImageUrl(row.id, image.id));
+  return {
+    ...publicSummary(row),
+    description: row.manifest.description,
+    screenshots,
+    controls: row.controls,
+    updateNotes: row.update_notes,
+  };
 }
 export async function validSession(
   db: PoolClient,

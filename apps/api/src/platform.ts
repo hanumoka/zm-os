@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, unlink, readFile, rename } from "node:fs/promises";
+import { mkdir, unlink, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PoolClient } from "pg";
 import type { Request, Response } from "express";
@@ -12,9 +12,14 @@ import {
   checkCreatorName,
   gameVersionInputSchema,
   GAME_ENTRY,
+  GAME_IMAGE_TYPES,
+  GAME_TEXT_MAX,
+  gameImageKinds,
   NO_PAYMENTS_OR_ADS_TEXT_VERSION,
+  SCREENSHOT_LIMIT_RANGE,
   RIGHTS_TEXT_VERSION,
   type AppManifest,
+  type GamePageItemsView,
   type GameReviewSettingView,
   type GameBundleLimits,
   type GameUploadTicket,
@@ -26,6 +31,15 @@ import { EmailAuth, isEmailRoute } from "./email-auth.js";
 import { mailboxUrl } from "./mail.js";
 import { cloudRequest, clearCloud } from "./cloud.js";
 import { operatorGames, operatorMembers } from "./operator.js";
+import {
+  checkImage,
+  gameImagePath,
+  gameImages,
+  imageView,
+  readImageBody,
+  screenshotLimit,
+  sendImage,
+} from "./game-images.js";
 import type { Config } from "./config.js";
 import {
   ApiError,
@@ -97,6 +111,9 @@ const revisionSchema = z.number().int().nonnegative();
 const UPLOAD_TICKET_SECONDS = 3600;
 const uploadPathPattern =
   /^\/developer\/apps\/[^/]+\/version-uploads\/[^/]+$/;
+const imageUploadPattern = /^\/developer\/apps\/[^/]+\/images$/;
+/** Plain-text game page item (controls); same cap as the other game texts. */
+const controlsSchema = z.string().trim().max(GAME_TEXT_MAX);
 /** Upload metadata kept on a ticket; confirmations are stored in their own columns. */
 type UploadInput = Omit<
   GameVersionMetadata,
@@ -230,6 +247,9 @@ export class Platform {
     // The ZIP is checked outside the shared transaction so a large upload never holds the DB lock.
     if (req.method === "PUT" && uploadPathPattern.test(path))
       return this.receiveBundle(req, res, path);
+    // Image bodies are read outside the shared transaction too, after the owner check.
+    if (req.method === "POST" && imageUploadPattern.test(path))
+      return this.receiveImage(req, res, path);
     return this.db.transaction(async (db) => this.route(db, req, res, path));
   }
   /**
@@ -312,7 +332,7 @@ export class Platform {
         stored = join(this.cfg.files, "uploads", `${versionId}.zip`);
         await rename(incoming, stored);
         await db.query(
-          "INSERT INTO versions(id,app_id,version,sequence,manifest,hash,consent_hash,rights_confirmed_by,rights_confirmed_at,rights_text_version,no_payments_ads_confirmed_by,no_payments_ads_confirmed_at,no_payments_ads_text_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+          "INSERT INTO versions(id,app_id,version,sequence,manifest,hash,consent_hash,rights_confirmed_by,rights_confirmed_at,rights_text_version,no_payments_ads_confirmed_by,no_payments_ads_confirmed_at,no_payments_ads_text_version,update_notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
           [
             versionId,
             app.id,
@@ -327,6 +347,8 @@ export class Platform {
             ticket.no_payments_ads_confirmed_by,
             ticket.no_payments_ads_confirmed_at,
             ticket.no_payments_ads_text_version,
+            // DEC-0268 2: written with each new version; tickets made before this field carry none.
+            ticket.input.updateNotes ?? "",
           ],
         );
         await db.query("INSERT INTO bundle_jobs(id,version_id) VALUES($1,$2)", [
@@ -349,6 +371,99 @@ export class Platform {
       throw error;
     } finally {
       await unlink(incoming).catch(() => undefined);
+    }
+  }
+  /**
+   * Game page image upload (DEC-0268 1-2): `POST /developer/apps/:id/images?kind=cover|screenshot
+   * &rightsConfirmed=true` with the picture as the body. 1) owner and request checks, 2) body up to
+   * the size cap, 3) content check (format by signature, pixel size), 4) count check, file and row in
+   * one transaction. A new cover replaces the old one.
+   */
+  private async receiveImage(
+    req: Request,
+    res: Response,
+    path: string,
+  ): Promise<unknown> {
+    const appId = idSchema.parse(path.split("/").filter(Boolean)[2]);
+    const kind = z.enum(gameImageKinds).parse(req.query.kind);
+    // A refused body is never read to the end; closing the connection stops the sender.
+    res.set("Connection", "close");
+    const check = async (db: PoolClient): Promise<{ a: Actor; app: AppRow }> => {
+      const a = await actor(db, req);
+      const app = await owned(db, appId, a);
+      ensure(app.closure === "open", 409, "APP_CLOSING");
+      return { a, app };
+    };
+    await this.db.transaction(check);
+    // DEC-0265 2 read conservatively: a page image is a picture of the game, so it carries the same
+    // rights confirmation, checked by the server and kept with the image.
+    ensure(
+      req.query.rightsConfirmed === "true",
+      400,
+      "RIGHTS_CONFIRMATION_REQUIRED",
+      "게임과 그 안의 그림·소리·코드를 공개할 권리가 있는지 확인해 주세요.",
+    );
+    ensure(
+      (GAME_IMAGE_TYPES as readonly string[]).includes(String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase()),
+      415,
+      "IMAGE_TYPE_UNSUPPORTED",
+      "PNG, JPEG, WebP 그림 파일만 올릴 수 있습니다.",
+    );
+    const data = await readImageBody(req);
+    const image = checkImage(data);
+    const imageId = randomUUID();
+    const file = gameImagePath(this.cfg.files, appId, imageId);
+    let written = false;
+    try {
+      return await this.db.transaction(async (db) => {
+        const { a, app } = await check(db);
+        const replaced: string[] = [];
+        if (kind === "screenshot") {
+          const { limit } = await screenshotLimit(db);
+          const count = await one<{ n: number }>(
+            db,
+            "SELECT count(*)::int AS n FROM game_images WHERE app_id=$1 AND kind='screenshot'",
+            [app.id],
+          );
+          if ((count?.n ?? 0) >= limit)
+            throw new ApiError(
+              409,
+              "SCREENSHOT_LIMIT_REACHED",
+              `스크린샷은 최대 ${limit}장까지 올릴 수 있습니다. 다른 스크린샷을 지운 뒤 올려 주세요.`,
+              { limit: String(limit) },
+            );
+        } else {
+          for (const row of (
+            await db.query<{ id: string }>(
+              "DELETE FROM game_images WHERE app_id=$1 AND kind='cover' RETURNING id",
+              [app.id],
+            )
+          ).rows)
+            replaced.push(row.id);
+        }
+        await db.query(
+          "INSERT INTO game_images(id,app_id,kind,type,bytes,width,height,sha256,rights_confirmed_by,rights_confirmed_at,rights_text_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),$10)",
+          [imageId, app.id, kind, image.type, data.length, image.width, image.height, hash(data), a.id, RIGHTS_TEXT_VERSION],
+        );
+        await mkdir(join(this.cfg.files, "game-images", app.id), { recursive: true });
+        await writeFile(file, data, { flag: "wx" });
+        written = true;
+        // The old cover file goes in the same transaction; if removal fails nothing changes.
+        for (const id of replaced) await rm(gameImagePath(this.cfg.files, app.id, id), { force: true });
+        await audit(db, a.id, "app.image_added", app.id, {
+          imageId,
+          kind,
+          type: image.type,
+          bytes: data.length,
+          rightsTextVersion: RIGHTS_TEXT_VERSION,
+          replaced,
+        });
+        res.removeHeader("Connection");
+        return imageView({ id: imageId, app_id: app.id, kind, type: image.type, bytes: data.length, width: image.width, height: image.height });
+      });
+    } catch (error) {
+      if (written) await unlink(file).catch(() => undefined);
+      throw error;
     }
   }
   private async route(
@@ -762,6 +877,15 @@ export class Platform {
       return publicGames(db, String(req.query.q ?? ""));
     if (method === "GET" && segments[0] === "games" && segments.length === 2)
       return publicGame(db, segments[1] ?? "");
+    // DEC-0268 4, DEC-0254 2: a page image is served only while its game is public. Any other case,
+    // including an unknown image, gets the same answer as an unavailable game page.
+    if (method === "GET" && segments[0] === "games" && segments[2] === "images" && segments.length === 4) {
+      const unavailable = (): ApiError => new ApiError(404, "GAME_UNAVAILABLE", "이용할 수 없는 게임입니다.");
+      const appId = idSchema.safeParse(segments[1]), imageId = idSchema.safeParse(segments[3]);
+      if (!appId.success || !imageId.success || !(await isPublicGame(db, appId.data))) throw unavailable();
+      await sendImage(db, res, this.cfg.files, appId.data, imageId.data, unavailable);
+      return undefined;
+    }
     if (method === "POST" && path === "/app-auth/exchange")
       return exchange(db, req, this.cfg);
     if (method === "POST" && path === "/app-auth/introspect")
@@ -1150,6 +1274,9 @@ export class Platform {
     // Owners need the review mode to know whether a version needs approval before publication.
     if (method === "GET" && path === "/developer/game-version-review")
       return reviewSetting(db);
+    // Owners need the screenshot count before they pick files (DEC-0268 1-3).
+    if (method === "GET" && path === "/developer/game-screenshot-limit")
+      return screenshotLimit(db);
     if (segments[0] === "operator")
       ensure(a.operator, 403, "OPERATOR_REQUIRED");
     if (method === "GET" && path === "/operator/settings/game-version-review")
@@ -1171,6 +1298,30 @@ export class Platform {
         reason: data.reason,
       });
       return reviewSetting(db);
+    }
+    if (method === "GET" && path === "/operator/settings/game-screenshot-limit")
+      return screenshotLimit(db);
+    if (method === "PUT" && path === "/operator/settings/game-screenshot-limit") {
+      // DEC-0268 1-3: operator setting. It applies to uploads made afterwards; screenshots already
+      // stored above a lowered count are kept and still shown.
+      const data = z
+        .object({
+          limit: z.number().int().min(SCREENSHOT_LIMIT_RANGE.min).max(SCREENSHOT_LIMIT_RANGE.max),
+          reason: reasonSchema,
+        })
+        .strict()
+        .parse(body);
+      const previous = (await screenshotLimit(db)).limit;
+      await db.query(
+        "INSERT INTO platform_settings(key,value,updated_by,updated_at) VALUES('game_screenshot_limit',$1,$2,now()) ON CONFLICT(key) DO UPDATE SET value=$1,updated_by=$2,updated_at=now()",
+        [JSON.stringify(data.limit), a.id],
+      );
+      await audit(db, a.id, "setting.game_screenshot_limit", "game_screenshot_limit", {
+        limit: data.limit,
+        previous,
+        reason: data.reason,
+      });
+      return screenshotLimit(db);
     }
     if (method === "GET" && path === "/operator/developer-applications")
       return (
@@ -1238,6 +1389,8 @@ export class Platform {
         .object({
           name: z.string().trim().min(1).max(60),
           creatorName: z.string().max(400).optional(),
+          // DEC-0268 2: written on game registration (S13) or later in game management (S14).
+          controls: controlsSchema.optional(),
         })
         .strict()
         .parse(body);
@@ -1265,10 +1418,11 @@ export class Platform {
         await setCreatorName(db, a.id, data.creatorName, "registration");
       }
       const id = randomUUID();
-      await db.query("INSERT INTO apps(id,owner_id,name) VALUES($1,$2,$3)", [
+      await db.query("INSERT INTO apps(id,owner_id,name,controls) VALUES($1,$2,$3,$4)", [
         id,
         a.id,
         data.name,
+        data.controls ?? "",
       ]);
       await audit(db, a.id, "app.created", id);
       return camel((await one(db, "SELECT * FROM apps WHERE id=$1", [id]))!);
@@ -1313,6 +1467,8 @@ export class Platform {
         .object({
           name: z.string().trim().min(1).max(60),
           description: z.string().trim().min(1).max(2000),
+          // DEC-0268 1-4: game-wide controls text; left as is when not sent.
+          controls: controlsSchema.optional(),
           revision: revisionSchema,
         })
         .strict()
@@ -1320,9 +1476,10 @@ export class Platform {
       const app = await owned(db, at(2), a);
       ensure(app.closure === "open", 409, "APP_CLOSING");
       ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
-      await db.query("UPDATE apps SET name=$1,revision=revision+1 WHERE id=$2", [
+      await db.query("UPDATE apps SET name=$1,controls=COALESCE($3,controls),revision=revision+1 WHERE id=$2", [
         data.name,
         app.id,
+        data.controls ?? null,
       ]);
       await db.query(
         "UPDATE versions SET manifest=jsonb_set(jsonb_set(manifest,'{name}',to_jsonb($1::text)),'{description}',to_jsonb($2::text)) WHERE app_id=$3",
@@ -1339,6 +1496,39 @@ export class Platform {
       segments.length >= 4
     ) {
       const app = await owned(db, at(2), a);
+      if (method === "GET" && segments[3] === "page" && segments.length === 4) {
+        // DEC-0268 2: the items the owner edits, in any state but deleted.
+        const images = await gameImages(db, app.id);
+        const controls = await one<{ controls: string }>(db, "SELECT controls FROM apps WHERE id=$1", [app.id]);
+        const cover = images.find((row) => row.kind === "cover");
+        const items: GamePageItemsView = {
+          controls: controls?.controls ?? "",
+          cover: cover ? imageView(cover) : null,
+          screenshots: images.filter((row) => row.kind === "screenshot").map(imageView),
+          screenshotLimit: (await screenshotLimit(db)).limit,
+        };
+        return items;
+      }
+      if (segments[3] === "images" && segments.length === 5) {
+        const imageId = at(4);
+        if (method === "GET") {
+          // Owner-only view of an image, also while the game is unpublished or stopped (DEC-0259).
+          await sendImage(db, res, this.cfg.files, app.id, imageId, () => new ApiError(404, "IMAGE_NOT_FOUND", "그림을 찾지 못했습니다."));
+          return undefined;
+        }
+        if (method === "DELETE") {
+          const removed = await one<{ kind: string }>(
+            db,
+            "DELETE FROM game_images WHERE id=$1 AND app_id=$2 RETURNING kind",
+            [imageId, app.id],
+          );
+          ensure(removed, 404, "IMAGE_NOT_FOUND", "그림을 찾지 못했습니다.");
+          // Removed in the same transaction: if the file cannot be removed, the row stays too.
+          await rm(gameImagePath(this.cfg.files, app.id, imageId), { force: true });
+          await audit(db, a.id, "app.image_removed", app.id, { imageId, kind: removed.kind });
+          return { ok: true };
+        }
+      }
       if (segments[3] === "versions") {
         if (method === "GET")
           return (

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CREATOR_NAME_MAX,
   GAME_BUNDLE_LIMITS,
+  GAME_TEXT_MAX,
   checkCreatorName,
   NO_PAYMENTS_OR_ADS_TEXTS,
   NO_PAYMENTS_OR_ADS_TEXT_VERSION,
@@ -9,10 +10,12 @@ import {
   RIGHTS_TEXT_VERSION,
   permissions,
   type GameReviewSettingView,
+  type ScreenshotLimitSettingView,
   type GameUploadTicket,
   type UserView,
 } from "@zm/platform-contracts";
-import { api, errorMessage } from "./api";
+import { api, errorMessage, uploadGameImage } from "./api";
+import { IMAGE_ACCEPT, IMAGE_HINT, imageProblem } from "./GamePageImages";
 import { Empty, Field } from "./components";
 import { Link, currentPath, navigate, paths } from "./router";
 import type { AppVersion, ManagedApp, RunAction } from "./types";
@@ -31,7 +34,9 @@ function size(bytes: number): string {
 /**
  * Game register and new version (zm-docs S13; DEC-0264 fields, DEC-0265 rights check, DEC-0252
  * no paid sale/ads check while review is off). Uses the two-request upload: metadata as JSON for a
- * ticket, then the ZIP to that ticket. Uploading does not publish.
+ * ticket, then the ZIP to that ticket. Uploading does not publish. DEC-0268 2: a new game also takes
+ * its controls, cover and screenshots (the rights check covers them too); a new version takes its
+ * update notes. Later changes to the game-wide items are made in my games.
  */
 export function GameUpload({
   gameId,
@@ -50,6 +55,11 @@ export function GameUpload({
   const [createdId, setCreatedId] = useState("");
   const [reviewOn, setReviewOn] = useState<boolean | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [cover, setCover] = useState<File | null>(null);
+  const [screenshots, setScreenshots] = useState<File[]>([]);
+  const [screenshotLimit, setScreenshotLimit] = useState(0);
+  /** Images already sent for the created game, so a retry after a failed ZIP does not send them twice. */
+  const sentImages = useRef(new Set<File>());
   /** A new version starts from the latest description, so the game page keeps its text unless changed. */
   const [lastDescription, setLastDescription] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -62,9 +72,11 @@ export function GameUpload({
       api<GameReviewSettingView>("/developer/game-version-review"),
       gameId ? api<ManagedApp[]>("/developer/apps") : Promise.resolve([]),
       gameId ? api<AppVersion[]>(`/developer/apps/${gameId}/versions`).catch(() => []) : Promise.resolve([]),
-    ]).then(([review, apps, versions]) => {
+      api<ScreenshotLimitSettingView>("/developer/game-screenshot-limit"),
+    ]).then(([review, apps, versions, shots]) => {
       if (!current) return;
       setReviewOn(review.enabled);
+      setScreenshotLimit(shots.limit);
       if (gameId) {
         const found = apps.find(item => item.id === gameId) ?? null;
         setLastDescription(versions[0]?.manifest?.description ?? "");
@@ -95,6 +107,17 @@ export function GameUpload({
         const text = (name: string): string => String(values.get(name) ?? "").trim();
         const name = game ? game.name : text("name");
         void run(async () => {
+          // Image checks first, so a bad picture stops before anything is created.
+          const images: Array<{ kind: "cover" | "screenshot"; file: File }> = game ? [] : [
+            ...(cover ? [{ kind: "cover" as const, file: cover }] : []),
+            ...screenshots.map(shot => ({ kind: "screenshot" as const, file: shot })),
+          ];
+          if (screenshots.length > screenshotLimit)
+            throw new Error(`스크린샷은 최대 ${screenshotLimit}장까지 올릴 수 있습니다.`);
+          for (const image of images) {
+            const problem = imageProblem(image.file);
+            if (problem) throw new Error(problem);
+          }
           let id = game?.id ?? createdId;
           if (!id) {
             let creatorName: string | undefined;
@@ -103,8 +126,13 @@ export function GameUpload({
               if (!checked.ok) throw new Error(checked.message);
               creatorName = checked.name;
             }
-            id = (await api<ManagedApp>("/developer/apps", "POST", { name, creatorName })).id;
+            id = (await api<ManagedApp>("/developer/apps", "POST", { name, creatorName, controls: text("controls") })).id;
             setCreatedId(id);
+          }
+          for (const image of images) {
+            if (sentImages.current.has(image.file)) continue;
+            await uploadGameImage(id, image.kind, image.file);
+            sentImages.current.add(image.file);
           }
           const ticket = await api<GameUploadTicket>(`/developer/apps/${id}/version-uploads`, "POST", {
             name,
@@ -112,6 +140,7 @@ export function GameUpload({
             permissions: values.getAll("permissions").map(String),
             apiOrigins: text("apiOrigins").split(/\s+/).filter(Boolean),
             privacyNotice: text("privacyNotice"),
+            updateNotes: text("updateNotes"),
             // The server rejects the upload unless this is exactly true (DEC-0265).
             rightsConfirmed: values.get("rightsConfirmed") === "yes",
             // Required while review is off (DEC-0252); omitted when unchecked.
@@ -137,6 +166,25 @@ export function GameUpload({
         <Field label="게임 설명">
           <textarea name="description" required maxLength={2000} rows={5} defaultValue={lastDescription} />
         </Field>
+        {game ? (
+          <Field label="업데이트 내용 (선택)" hint="이 버전에서 바뀐 것을 적습니다. 이 버전을 공개하면 게임 소개에 보입니다.">
+            <textarea name="updateNotes" maxLength={GAME_TEXT_MAX} rows={4} />
+          </Field>
+        ) : (
+          <>
+            <Field label="조작법 (선택)" hint="예: 방향키로 움직이고 스페이스로 뜁니다. 내 게임에서 고칠 수 있습니다.">
+              <textarea name="controls" maxLength={GAME_TEXT_MAX} rows={3} readOnly={Boolean(createdId)} />
+            </Field>
+            <Field label="대표 이미지 (선택)" hint={`게임 목록과 소개 맨 위에 보입니다. ${IMAGE_HINT}`}>
+              <input type="file" name="cover" accept={IMAGE_ACCEPT} disabled={Boolean(createdId)}
+                onChange={e => setCover(e.target.files?.[0] ?? null)} />
+            </Field>
+            <Field label={`스크린샷 (선택, 최대 ${screenshotLimit}장)`} hint={`여러 장을 한 번에 고릅니다. ${IMAGE_HINT}`}>
+              <input type="file" name="screenshots" accept={IMAGE_ACCEPT} multiple disabled={Boolean(createdId)}
+                onChange={e => setScreenshots([...(e.target.files ?? [])])} />
+            </Field>
+          </>
+        )}
         <Field label="웹 게임 ZIP" hint={`ZIP 맨 위에 index.html이 있어야 합니다. 한도: 올리는 ZIP ${size(limits.zipBytes)} · 풀었을 때 ${size(limits.expandedBytes)} · 파일 하나 ${size(limits.fileBytes)} · 파일 ${limits.files.toLocaleString("ko-KR")}개 · 경로 ${limits.pathLength}자`}>
           <input type="file" name="bundle" accept=".zip,application/zip" required onChange={e => setFile(e.target.files?.[0] ?? null)} />
         </Field>
