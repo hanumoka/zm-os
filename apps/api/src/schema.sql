@@ -190,3 +190,13 @@ CREATE TABLE IF NOT EXISTS game_file_cleanups (
  created_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS game_file_cleanups_due ON game_file_cleanups(next_attempt_at) WHERE status<>'completed';
+
+-- DEC-0253 (zm-docs): an operator game stop is one kind. It refuses new launches and owner previews,
+-- revokes issued run grants and closes running play screens. The former normal/emergency stops both
+-- become `stopped` (a normal stop's running plays end at their next check); the audit history keeps
+-- the original values. The constraint is swapped in one transaction under the migration lock.
+ALTER TABLE apps DROP CONSTRAINT IF EXISTS apps_availability_check;
+UPDATE apps SET availability='stopped' WHERE availability IN ('normal_suspended','emergency_suspended');
+ALTER TABLE apps ADD CONSTRAINT apps_availability_check CHECK(availability IN ('allowed','stopped'));
+UPDATE app_sessions SET status='revoked'
+ WHERE status='active' AND app_id IN (SELECT id FROM apps WHERE availability='stopped');

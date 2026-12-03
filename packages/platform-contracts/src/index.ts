@@ -236,6 +236,44 @@ export interface PublicGameSummary {
 export interface PublicGameView extends PublicGameSummary {
   description: string;
 }
+/**
+ * Operator game stop (zm-docs DEC-0253): one kind only. `stopped` ends new launches and owner
+ * previews, revokes issued run grants and closes running play screens. The former
+ * `normal_suspended`/`emergency_suspended` values are migrated to `stopped` and refused as input.
+ */
+export const appAvailabilities = ["allowed", "stopped"] as const;
+export type AppAvailability = (typeof appAvailabilities)[number];
+/** One operator stop/unstop or account suspend/unsuspend record; operators only. */
+export interface OperatorHistoryEntry {
+  status: string;
+  reason: string;
+  actorId: string | null;
+  at: string;
+}
+/** A game as the operator screen finds it (DEC-0253, DEC-0255). Never sent to other members. */
+export interface OperatorGameView {
+  id: string;
+  name: string;
+  ownerId: string;
+  ownerCreatorName: string | null;
+  published: boolean;
+  closed: boolean;
+  availability: AppAvailability;
+  /** Shown in the public list and page right now (published, not stopped, released version). */
+  public: boolean;
+  revision: number;
+  stopReason: string | null;
+  history: OperatorHistoryEntry[];
+}
+/** A member as the operator screen finds it (DEC-0271). */
+export interface OperatorMemberView {
+  id: string;
+  status: "active" | "suspended";
+  operator: boolean;
+  creatorName: string | null;
+  suspendReason: string | null;
+  history: OperatorHistoryEntry[];
+}
 export interface AppSessionView {
   id: string;
   appId: string;

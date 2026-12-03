@@ -63,10 +63,12 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | POST /operator/versions/:id/decisions | `{decision:'approved'|'changes_requested'|'rejected',reason}` |
 | POST /developer/apps/:id/releases | `{versionId,revision}`. 검수 켜짐: 승인 판만(409 `VERSION_NOT_APPROVED`). 검수 꺼짐: 검사 통과·유료 판매·광고 없음 확인이 있는 판을 승인 없이 공개(없으면 409 `NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED`, 운영자가 반려한 판은 409 `VERSION_REJECTED`). 운영자 중지·종료 중이면 409 `PUBLICATION_BLOCKED` |
 | PUT /developer/apps/:id/publication | `{published:boolean,revision,versionId?}`. 공개 중단은 하던 판을 두고 새 실행만 막는다(DEC-0257). 다시 공개의 `versionId`가 없으면 중단 직전 버전이다(DEC-0259). 운영자 중지 중 다시 공개는 409 `PUBLICATION_BLOCKED`. 다시 공개는 새 공개 요청으로 보고 그때의 검수 설정을 적용한다. 공개되는 순간(`published_at`)을 기록해 목록 순서로 쓴다. 이미 공개 중인 게임의 새 버전 공개는 이 시각을 바꾸지 않는다 |
-| PUT /operator/apps/:id/availability | `{status:'allowed'|'normal_suspended'|'emergency_suspended',reason,revision}` |
+| PUT /operator/apps/:id/availability | `{status:'allowed'|'stopped',reason,revision}` → `{ok,availability,public}`. 운영자 게임 중지는 한 종류다(zm-docs DEC-0253). 중지하면 모든 버전(소유자 먼저 플레이 포함)의 새 실행 권한을 주지 않고, 발급한 실행 세션·앱 토큰·미사용 코드를 끊으며, 플레이 중인 화면은 다음 확인(5초 주기)에서 안내와 함께 닫힌다. 사유는 필수(빈 값 400). 예전 값 `normal_suspended`·`emergency_suspended`는 400 `STOP_KIND_REMOVED`. 같은 상태로 바꾸면 409 `ALREADY_STOPPED`·`NOT_STOPPED`. 해제는 상태만 되돌리며 `public`이 지금 공개 조건(소유자 공개 중·공개 가능한 버전)을 충족하는지 알려 준다(DEC-0254 5). 감사 기록 `app.availability` |
+| GET /operator/games?q= | 운영자 전용. 회원 게임을 ID(정확히) 또는 이름 일부로 찾는다(최대 50개, 삭제한 게임 제외) → `OperatorGameView[]`(공개 여부·중지 사유·중지/해제 이력 최근 20건) |
 | GET /operator/apps | 앱 객체[] |
 | GET /operator/users | 사용자 최소 객체[] |
-| PUT /operator/users/:id/availability | `{status:'active'|'suspended',reason}` |
+| GET /operator/members?q= | 운영자 전용. 회원을 ID·이메일 로그인 주소(정확히) 또는 제작자 이름 일부로 찾는다(탈퇴 제외) → `OperatorMemberView[]`(정지 사유·정지/해제 이력 최근 20건) |
+| PUT /operator/users/:id/availability | `{status:'active'|'suspended',reason}`. 사유 필수, 같은 상태는 409 `ALREADY_SUSPENDED`·`NOT_SUSPENDED`. 정지된 회원은 로그인해도 올리기·내 게임·플레이가 막히고(403 `ACCOUNT_SUSPENDED`) 데이터는 남는다. 그 회원의 게임은 중지되지 않으며 해제해도 따로 한 게임 중지는 풀리지 않는다(zm-docs DEC-0271). 감사 기록 `user.availability` |
 | POST /apps/:id/reports | `{reason}` |
 | GET /me/reports 또는 /operator/reports | 본인 또는 운영자 범위의 신고[] |
 | POST /operator/reports/:id/decisions | `{status:'resolved'|'dismissed',reason}` |
