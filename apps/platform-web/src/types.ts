@@ -34,14 +34,6 @@ export interface AppVersion {
   noPaymentsAdsConfirmedBy?: string | null;
   publishedWithoutReviewAt?: string | null;
 }
-export interface Report {
-  id: string;
-  appId: string;
-  userId?: string;
-  reason: string;
-  status: string;
-  resolution?: string;
-}
 export interface DeletionRequest {
   id: string;
   appId: string;

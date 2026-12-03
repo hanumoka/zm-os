@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { checkCreatorName, type UserView } from "@zm/platform-contracts";
 import { api, errorMessage } from "./api";
-import { Field, FormSection, SectionTitle, Status } from "./components";
-import { label, type Report, type RunAction } from "./types";
+import { Field, FormSection, SectionTitle } from "./components";
+import { label, type RunAction } from "./types";
 import { UsedApps } from "./UsedApps";
 import { EmailSignIn, EmailCredentials } from "./EmailAccount";
 interface Props {
@@ -178,14 +178,7 @@ export function Account({
     lookupSecret: string;
   } | null>(null);
   const [receiptSaved, setReceiptSaved] = useState(false);
-  const [reports, setReports] = useState<Report[]>([]);
   const [notice, setNotice] = useState("");
-  useEffect(() => {
-    if (user?.status === "active")
-      void api<Report[]>("/me/reports")
-        .then(setReports)
-        .catch((e) => setNotice(errorMessage(e)));
-  }, [user?.id, user?.status]);
   return (
     <>
       <SectionTitle
@@ -370,22 +363,6 @@ export function Account({
               ))}
           </FormSection>
           <UsedApps user={user} revision={revision} busy={busy} run={run} />
-          <FormSection title="내 신고">
-            <p>신고 내용은 공개되지 않습니다.</p>
-            {reports.length ? (
-              <ul className="record-list">
-                {reports.map((report) => (
-                  <li key={report.id}>
-                    <Status value={report.status} />
-                    <p>{report.reason}</p>
-                    {report.resolution && <p>처리 안내: {report.resolution}</p>}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">접수한 신고가 없습니다.</p>
-            )}
-          </FormSection>
           <FormSection title="계정 탈퇴">
             <p>
               최근 로그인 수단으로 재인증한 뒤 탈퇴합니다. 탈퇴 즉시 이용이

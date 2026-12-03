@@ -69,9 +69,7 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | GET /operator/users | 사용자 최소 객체[] |
 | GET /operator/members?q= | 운영자 전용. 회원을 ID·이메일 로그인 주소(정확히) 또는 제작자 이름 일부로 찾는다(탈퇴 제외) → `OperatorMemberView[]`(정지 사유·정지/해제 이력 최근 20건) |
 | PUT /operator/users/:id/availability | `{status:'active'|'suspended',reason}`. 사유 필수, 같은 상태는 409 `ALREADY_SUSPENDED`·`NOT_SUSPENDED`. 정지된 회원은 로그인해도 올리기·내 게임·플레이가 막히고(403 `ACCOUNT_SUSPENDED`) 데이터는 남는다. 그 회원의 게임은 중지되지 않으며 해제해도 따로 한 게임 중지는 풀리지 않는다(zm-docs DEC-0271). 감사 기록 `user.availability` |
-| POST /apps/:id/reports | `{reason}` |
-| GET /me/reports 또는 /operator/reports | 본인 또는 운영자 범위의 신고[] |
-| POST /operator/reports/:id/decisions | `{status:'resolved'|'dismissed',reason}` |
+| (게임 신고) | 없음. 첫 버전에는 게임 신고를 두지 않는다(zm-docs DEC-0256). 예전 `POST /apps/:id/reports`·`GET /me/reports`·`GET /operator/reports`·`POST /operator/reports/:id/decisions`는 404. 남은 `reports` 행은 보여 주지 않는다 |
 | POST /me/withdrawal/prepare | 최근 재인증 → `{receiptId,lookupSecret}`. 링크를 먼저 보관, 탈퇴는 아직 접수하지 않음 |
 | POST /me/withdrawal | `{confirmed:true,receiptId}` + 최근 재인증 → `{status}`. 응답 유실 뒤에도 미리 보관한 링크로 조회 |
 | GET /developer/deletion-requests | 본인 앱의 외부 삭제 요청[] |

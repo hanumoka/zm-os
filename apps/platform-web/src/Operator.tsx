@@ -11,7 +11,6 @@ import type {
   DeveloperApplication,
   ManagedApp,
   OperatorUser,
-  Report,
   RunAction,
 } from "./types";
 import { VersionPreview } from "./VersionPreview";
@@ -23,7 +22,8 @@ interface Props {
   run: RunAction;
   onLaunch: (session: AppSessionView) => void;
 }
-type Tab = "applications" | "reviews" | "apps" | "users" | "reports";
+// DEC-0256: no game reports in the first release, so there is no report tab.
+type Tab = "applications" | "reviews" | "apps" | "users";
 export function Operator({
   user,
   revision,
@@ -36,7 +36,6 @@ export function Operator({
   const [reviews, setReviews] = useState<AppVersion[]>([]);
   const [apps, setApps] = useState<ManagedApp[]>([]);
   const [users, setUsers] = useState<OperatorUser[]>([]);
-  const [reports, setReports] = useState<Report[]>([]);
   const [reviewSetting, setReviewSetting] =
     useState<GameReviewSettingView | null>(null);
   const [error, setError] = useState("");
@@ -50,17 +49,15 @@ export function Operator({
       api<AppVersion[]>("/operator/reviews"),
       api<ManagedApp[]>("/operator/apps"),
       api<OperatorUser[]>("/operator/users"),
-      api<Report[]>("/operator/reports"),
       api<GameReviewSettingView>("/operator/settings/game-version-review"),
     ])
-      .then(([a, r, ap, u, re, setting]) => {
+      .then(([a, r, ap, u, setting]) => {
         if (active) {
           setReviewSetting(setting);
           setApplications(a);
           setReviews(r);
           setApps(ap);
           setUsers(u);
-          setReports(re);
         }
       })
       .catch((e) => {
@@ -78,7 +75,6 @@ export function Operator({
     reviews: "앱 검수",
     apps: "앱 운영",
     users: "사용자",
-    reports: "신고",
   };
   return (
     <>
@@ -478,62 +474,6 @@ export function Operator({
               ))}
             </ul>
           )}
-          {tab === "reports" &&
-            (reports.length === 0 ? (
-              <Empty>접수된 신고가 없습니다.</Empty>
-            ) : (
-              <ul className="record-list">
-                {reports.map((report) => (
-                  <li key={report.id}>
-                    <div className="record-heading">
-                      <h2>
-                        {apps.find((item) => item.id === report.appId)?.name ??
-                          report.appId}
-                      </h2>
-                      <Status value={report.status} />
-                    </div>
-                    <p className="preserve-lines">{report.reason}</p>
-                    {report.resolution && <p>처리 안내: {report.resolution}</p>}
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const form = new FormData(e.currentTarget);
-                        void run(
-                          () =>
-                            api(
-                              `/operator/reports/${report.id}/decisions`,
-                              "POST",
-                              {
-                                status: form.get("status"),
-                                reason: form.get("reason"),
-                              },
-                            ),
-                          "신고 처리 결과를 기록했습니다.",
-                        );
-                      }}
-                    >
-                      <Field label="처리 결과">
-                        <select name="status">
-                          <option value="resolved">조치 후 처리 완료</option>
-                          <option value="dismissed">추가 조치 없이 종결</option>
-                        </select>
-                      </Field>
-                      <Field label="처리 사유">
-                        <textarea
-                          name="reason"
-                          required
-                          minLength={3}
-                          maxLength={2000}
-                        />
-                      </Field>
-                      <button disabled={busy} type="submit">
-                        신고 처리 기록
-                      </button>
-                    </form>
-                  </li>
-                ))}
-              </ul>
-            ))}
         </>
       )}
     </>

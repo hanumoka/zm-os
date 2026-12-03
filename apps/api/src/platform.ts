@@ -1737,50 +1737,9 @@ export class Platform {
       await audit(db, a.id, "user.availability", id, data);
       return { ok: true };
     }
-    if (
-      method === "POST" &&
-      segments[0] === "apps" &&
-      segments[2] === "reports"
-    ) {
-      const data = z.object({ reason: reasonSchema }).strict().parse(body),
-        appId = at(1);
-      await currentVersion(db, await requireApp(db, appId), true);
-      await db.query(
-        "INSERT INTO reports(id,user_id,app_id,reason) VALUES($1,$2,$3,$4)",
-        [randomUUID(), a.id, appId, data.reason],
-      );
-      return { ok: true };
-    }
-    if (method === "GET" && path === "/me/reports")
-      return (
-        await db.query(
-          "SELECT id,app_id,reason,status,resolution FROM reports WHERE user_id=$1",
-          [a.id],
-        )
-      ).rows.map(camel);
-    if (method === "GET" && path === "/operator/reports")
-      return (await db.query("SELECT * FROM reports")).rows.map(camel);
-    if (
-      method === "POST" &&
-      segments[0] === "operator" &&
-      segments[1] === "reports" &&
-      segments[3] === "decisions"
-    ) {
-      const data = z
-        .object({
-          status: z.enum(["resolved", "dismissed"]),
-          reason: reasonSchema,
-        })
-        .strict()
-        .parse(body);
-      const result = await db.query(
-        "UPDATE reports SET status=$1,resolution=$2 WHERE id=$3",
-        [data.status, data.reason, at(2)],
-      );
-      ensure(result.rowCount, 404, "NOT_FOUND");
-      await audit(db, a.id, "report.resolved", at(2), data);
-      return { ok: true };
-    }
+    // DEC-0256: no game reports in the first release. The virtual-OS app report routes (report,
+    // my reports, the operator report queue and its decisions) are gone; every report row was about
+    // a game. Old rows stay in `reports` untouched and are not shown.
     if (method === "POST" && path === "/me/withdrawal/prepare") {
       z.object({}).strict().parse(body);
       recentAuth(a);

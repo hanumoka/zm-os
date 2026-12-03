@@ -694,9 +694,14 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       if(outcomes[0]!.status===200){assert.equal(after.published,true);assert.equal(after.availability,'allowed');}
       else{assert.equal(after.availability,'stopped');await appState(memo.id,'allowed');}
     });
-    await t.test('신고 비공개·신고만으로 중지되지 않음',async()=>{
-      await bob.ok(`/apps/${external.id}/reports`,'POST',{reason:'시험 신고'});const list=await bob.ok<Array<{id:string}>>('/me/reports');assert.equal(list.length,1);assert.equal((await alice.ok<unknown[]>('/me/reports')).length,0);
-      await owner.ok(`/operator/reports/${list[0]!.id}/decisions`,'POST',{status:'resolved',reason:'검토 완료'});assert.equal((await guest.call(`/store/apps/${external.id}`)).status,200);
+    await t.test('게임 신고는 받지 않음: 신고 접수·내 신고·운영자 신고 처리 경로 없음 (DEC-0256)',async()=>{
+      for(const [client,path,method,data] of [
+        [bob,`/apps/${external.id}/reports`,'POST',{reason:'시험 신고'}],
+        [bob,'/me/reports','GET',undefined],
+        [owner,'/operator/reports','GET',undefined],
+        [owner,`/operator/reports/${external.id}/decisions`,'POST',{status:'resolved',reason:'검토 완료'}],
+      ] as Array<[Client,string,string,unknown]>){const result=await client.call(path,method,data);assert.equal(result.status,404,`${method} ${path}`);assert.equal(result.data.code,'NOT_FOUND');}
+      assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM reports')).rows[0]?.n,0);assert.equal((await guest.call(`/store/apps/${external.id}`)).status,200);
     });
     let lookupSecret='';
     await t.test('탈퇴·외부 삭제 처리·조회 전용 자격·새 계정 격리',async()=>{
