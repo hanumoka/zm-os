@@ -17,7 +17,7 @@ async function main(){
   const pass=text=>{checks.push(text);console.info('PASS '+text);};
   async function menu(){await page.locator('.os-desktop-icons').click({button:'right',position:{x:1000,y:300}});}
   try{
-    await page.goto(origin);await button('앱 둘러보기').waitFor();
+    await page.goto(origin+"/desktop");await button('앱 둘러보기').waitFor();
     const initial=await point('store'),box=await icon('store').boundingBox();
     await page.mouse.move(box.x+40,box.y+40);await page.mouse.down();
     await page.mouse.move(box.x+248,box.y+144,{steps:10});await page.mouse.up();

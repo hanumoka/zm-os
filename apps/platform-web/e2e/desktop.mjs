@@ -51,7 +51,7 @@ async function main() {
     return win;
   }
   try {
-    await page.goto(origin);
+    await page.goto(origin+"/desktop");
     await button('앱 둘러보기').waitFor();
     assert.equal(await page.locator('.os-window').count(), 0);
     await page.screenshot({path:join(output,'desktop.png')});

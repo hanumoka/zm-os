@@ -9,7 +9,7 @@ const context = await browser.newContext({ baseURL: origin });
 const page = await context.newPage();
 page.setDefaultTimeout(15000);
 try {
-  await page.goto(origin);
+  await page.goto(origin+"/desktop");
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await page
     .getByRole("combobox", { name: "시험 사용자", exact: true })
@@ -76,6 +76,8 @@ try {
   await receiptPage.locator(".deletion-status").waitFor();
   assert.equal(new URL(receiptPage.url()).hash, "");
   await receiptPage.getByRole("button", { name: "Store로 돌아가기" }).click();
+  // The receipt link opens at / (now the game list); continue on the desktop.
+  await receiptPage.goto(origin + "/desktop");
   await receiptPage
     .getByRole("button", { name: "로그인", exact: true })
     .click();

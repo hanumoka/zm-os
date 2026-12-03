@@ -28,9 +28,11 @@ async function main(){
     await submit.click();await page.getByText('비밀번호와 확인 값이 다릅니다.',{exact:true}).waitFor();
     await page.getByLabel('설정할 비밀번호 확인',{exact:true}).fill(value);await submit.click();
     await page.getByLabel('설정할 비밀번호',{exact:true}).waitFor({state:'detached'});
+    // The mail link opens at / (now the game list); the rest of this check uses the desktop.
+    await page.goto(origin+'/desktop');
   }
   try{
-    await page.goto(origin);await openAccount();await button('이메일 회원가입').click();
+    await page.goto(origin+"/desktop");await openAccount();await button('이메일 회원가입').click();
     await page.getByLabel('이메일 주소',{exact:true}).fill(email);
     assert.equal(await button('가입 인증 메일 받기').isDisabled(),true);
     await page.locator('form').filter({has:button('가입 인증 메일 받기')}).getByRole('checkbox').check();

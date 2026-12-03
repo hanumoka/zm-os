@@ -46,7 +46,7 @@ try{
   await owner.request('/operator/versions/'+version.id+'/decisions','POST',{decision:'approved',reason:'서버 저장 메모 동작 확인'});
   const apps=await owner.request('/developer/apps');await owner.request('/developer/apps/'+app.id+'/releases','POST',{versionId:version.id,revision:apps.find(x=>x.id===app.id).revision});
   step='default-app';
-  await owner.page.goto(origin);await owner.page.getByRole('button',{name:'운영 관리',exact:true}).click();
+  await owner.page.goto(origin+"/desktop");await owner.page.getByRole('button',{name:'운영 관리',exact:true}).click();
   await owner.page.getByRole('button',{name:'앱 운영',exact:true}).click();
   const record=owner.page.locator('.record-list > li').filter({has:owner.page.getByText(app.id,{exact:true})});
   await record.getByRole('combobox',{name:'앱 구분',exact:true}).selectOption('default');
@@ -59,7 +59,7 @@ try{
   }
   pass('운영 화면에서 기본앱 지정·별도 추가 없이 모든 계정에 표시·자동 동의 없음');
   async function open(c,checkConsent=false){
-    await c.page.goto(origin);await c.page.getByRole('button',{name:'앱 둘러보기',exact:true}).click();
+    await c.page.goto(origin+"/desktop");await c.page.getByRole('button',{name:'앱 둘러보기',exact:true}).click();
     await c.page.locator('.app-card').filter({has:c.page.getByRole('heading',{name:'나의 메모',exact:true})}).getByRole('button',{name:'앱 열기',exact:true}).click();
     const win=c.page.locator('[data-kind="app"]').filter({has:c.page.locator('iframe[title="나의 메모"]')});
     const consentHeading=c.page.getByRole('heading',{name:'처음 실행하기 전에 확인해 주세요'});
@@ -79,7 +79,7 @@ try{
   await open(other);await expectNote(other,'');
   pass('독립 브라우저의 같은 계정은 서버 메모 공유·다른 계정은 빈 메모');
   step='default-hide-restore';
-  await a.page.goto(origin);await a.page.getByRole('button',{name:'내 앱',exact:true}).click();
+  await a.page.goto(origin+"/desktop");await a.page.getByRole('button',{name:'내 앱',exact:true}).click();
   const defaultGroup=a.page.getByRole('region',{name:'기본앱',exact:true});
   await defaultGroup.getByRole('heading',{name:'나의 메모',exact:true}).waitFor();
   await a.page.getByRole('combobox',{name:'카테고리',exact:true}).selectOption('games');
@@ -91,11 +91,11 @@ try{
   await a.page.getByText('기본앱을 숨겼습니다. 저장 데이터는 유지되며 Store에서 다시 표시할 수 있습니다.',{exact:true}).waitFor();
   assert.ok(!(await b.request('/me/apps')).some(x=>x.id===app.id));
   assert.ok((await other.request('/me/apps')).some(x=>x.id===app.id));
-  await a.page.goto(origin);await a.page.getByRole('button',{name:'앱 둘러보기',exact:true}).click();
+  await a.page.goto(origin+"/desktop");await a.page.getByRole('button',{name:'앱 둘러보기',exact:true}).click();
   await a.page.getByRole('button',{name:'나의 메모 상세 보기',exact:true}).click();
   await a.page.getByRole('button',{name:'내 앱에 표시',exact:true}).click();
   assert.ok((await b.request('/me/apps')).some(x=>x.id===app.id));
-  await a.page.goto(origin);await a.page.getByRole('button',{name:'내 앱',exact:true}).click();
+  await a.page.goto(origin+"/desktop");await a.page.getByRole('button',{name:'내 앱',exact:true}).click();
   await a.page.getByRole('region',{name:'기본앱',exact:true}).waitFor();
   await a.page.setViewportSize({width:390,height:844});
   await a.page.screenshot({path:join(out,'default-apps-mobile.png')});
