@@ -63,6 +63,15 @@ export type AppManifest = z.infer<typeof manifestSchema>;
 /** The only required file in a game bundle; it must sit at the ZIP root (DEC-0264). */
 export const GAME_ENTRY = "index.html";
 const loopbackHosts = ["localhost", "127.0.0.1", "[::1]"];
+/**
+ * Rights confirmation wording for game uploads (DEC-0265). When the wording changes, add a new
+ * version id instead of editing an existing one: stored versions keep the id they were shown.
+ */
+export const RIGHTS_TEXTS = {
+  "game-rights-v1": "이 게임과 그 안의 그림·소리·코드를 공개할 권리가 있습니다",
+} as const;
+export type RightsTextVersion = keyof typeof RIGHTS_TEXTS;
+export const RIGHTS_TEXT_VERSION: RightsTextVersion = "game-rights-v1";
 /** Game metadata sent with each new version (DEC-0264). The ZIP's manifest.json is never read. */
 export const gameVersionInputSchema = z
   .object({
@@ -77,6 +86,8 @@ export const gameVersionInputSchema = z
       .default([]),
     apiOrigins: z.array(z.string().url().max(200)).max(5).default([]),
     privacyNotice: z.string().trim().max(2000).default(""),
+    /** Required on every new version; the server rejects anything but `true` (DEC-0265). */
+    rightsConfirmed: z.literal(true),
   })
   .strict()
   .superRefine((v, ctx) => {

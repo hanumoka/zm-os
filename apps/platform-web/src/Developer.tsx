@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   permissions,
+  RIGHTS_TEXTS,
+  RIGHTS_TEXT_VERSION,
   type AppSessionView,
   type DeveloperProfileView,
   type GameUploadTicket,
@@ -444,6 +446,8 @@ function ManagedAppEditor({
                 permissions: values.getAll("permissions").map(String),
                 apiOrigins: text("apiOrigins").split(/\s+/).filter(Boolean),
                 privacyNotice: text("privacyNotice"),
+                // The server rejects the upload unless this is exactly true (DEC-0265).
+                rightsConfirmed: values.get("rightsConfirmed") === "yes",
               },
             );
             if (file.size > ticket.limits.zipBytes)
@@ -492,6 +496,10 @@ function ManagedAppEditor({
         <Field label="개인정보 처리 안내 (선택)">
           <textarea name="privacyNotice" maxLength={2000} />
         </Field>
+        <label>
+          <input type="checkbox" name="rightsConfirmed" value="yes" required />
+          {RIGHTS_TEXTS[RIGHTS_TEXT_VERSION]}
+        </label>
         <Field label="웹 번들 ZIP">
           <input
             type="file"

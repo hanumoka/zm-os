@@ -97,7 +97,7 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
     });
     const app=await alice.ok<{id:string}>('/developer/apps','POST',{name:'비공개 작업용 등록명'});
     const other=await alice.ok<{id:string}>('/developer/apps','POST',{name:'별도 외부 앱'});
-    const gameInput=(id:string,notice='개인 메모 저장',displayName?:string)=>({name:displayName??(id===app.id?'웹 인수 메모':'별도 외부 앱'),description:'인수 시험',permissions:['local-storage','app-identity','external-api'],apiOrigins:['http://localhost:4320'],privacyNotice:notice});
+    const gameInput=(id:string,notice='개인 메모 저장',displayName?:string)=>({name:displayName??(id===app.id?'웹 인수 메모':'별도 외부 앱'),description:'인수 시험',permissions:['local-storage','app-identity','external-api'],apiOrigins:['http://localhost:4320'],privacyNotice:notice,rightsConfirmed:true});
     const bundle=()=>createZip([{path:'index.html',data:Buffer.from('<!doctype html><title>인수 시험</title>')}]);
     /** DEC-0264 two-step upload: metadata for a ticket, then the ZIP to that ticket. */
     async function sendVersion(client:Client,id:string,notice?:string,displayName?:string){

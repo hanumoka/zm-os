@@ -139,6 +139,7 @@ try {
     await page.locator(`input[name="permissions"][value="${permission}"]`).check();
   await page.getByRole("textbox", { name: /외부 서버 주소/ }).fill(manifest.apiOrigins.join("\n"));
   await page.getByRole("textbox", { name: /개인정보 처리 안내/ }).fill(manifest.privacyNotice);
+  await page.getByRole("checkbox", { name: /공개할 권리가 있습니다/ }).check();
   await page.getByLabel("웹 번들 ZIP").setInputFiles(bundle);
   await navigate("번들 업로드");
   await success("번들을 업로드했습니다. 검사 결과를 확인해 주세요.");

@@ -10,6 +10,7 @@ import {
   appTypeSchema,
   gameVersionInputSchema,
   GAME_ENTRY,
+  RIGHTS_TEXT_VERSION,
   type AppManifest,
   type GameBundleLimits,
   type GameUploadTicket,
@@ -87,7 +88,7 @@ const uploadPathPattern =
 function gameManifest(
   app: AppRow,
   sequence: number,
-  input: GameVersionMetadata,
+  input: Omit<GameVersionMetadata, "rightsConfirmed">,
 ): AppManifest {
   return {
     schemaVersion: 1,
@@ -225,12 +226,23 @@ export class Platform {
       });
       return await this.db.transaction(async (db) => {
         const { a, app } = await ticketFor(db);
-        const ticket = await one<{ input: GameVersionMetadata }>(
+        const ticket = await one<{
+          input: Omit<GameVersionMetadata, "rightsConfirmed">;
+          rights_confirmed_by: string;
+          rights_confirmed_at: Date;
+          rights_text_version: string;
+        }>(
           db,
-          "DELETE FROM version_uploads WHERE id=$1 AND app_id=$2 AND user_id=$3 RETURNING input",
+          "DELETE FROM version_uploads WHERE id=$1 AND app_id=$2 AND user_id=$3 RETURNING input,rights_confirmed_by,rights_confirmed_at,rights_text_version",
           [uploadId, app.id, a.id],
         );
         ensure(ticket, 409, "UPLOAD_CONSUMED", "이미 처리했거나 취소된 업로드입니다.");
+        ensure(
+          ticket.rights_confirmed_by && ticket.rights_text_version,
+          409,
+          "RIGHTS_CONFIRMATION_REQUIRED",
+          "권리 확인이 없는 업로드입니다. 게임 정보를 다시 보내 주세요.",
+        );
         const next = await one<{ sequence: number }>(
           db,
           "SELECT COALESCE(MAX(sequence),0)+1 AS sequence FROM versions WHERE app_id=$1",
@@ -243,8 +255,19 @@ export class Platform {
         stored = join(this.cfg.files, "uploads", `${versionId}.zip`);
         await rename(incoming, stored);
         await db.query(
-          "INSERT INTO versions(id,app_id,version,sequence,manifest,hash,consent_hash) VALUES($1,$2,$3,$4,$5,$6,$7)",
-          [versionId, app.id, manifest.version, sequence, manifest, digest, fingerprint(manifest)],
+          "INSERT INTO versions(id,app_id,version,sequence,manifest,hash,consent_hash,rights_confirmed_by,rights_confirmed_at,rights_text_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          [
+            versionId,
+            app.id,
+            manifest.version,
+            sequence,
+            manifest,
+            digest,
+            fingerprint(manifest),
+            ticket.rights_confirmed_by,
+            ticket.rights_confirmed_at,
+            ticket.rights_text_version,
+          ],
         );
         await db.query("INSERT INTO bundle_jobs(id,version_id) VALUES($1,$2)", [
           randomUUID(),
@@ -253,6 +276,7 @@ export class Platform {
         await audit(db, a.id, "version.uploaded", versionId, {
           hash: digest,
           sequence,
+          rightsTextVersion: ticket.rights_text_version,
         });
         res.removeHeader("Connection");
         return camel(
@@ -1134,13 +1158,23 @@ export class Platform {
         segments.length === 4
       ) {
         ensure(app.closure === "open", 409, "APP_CLOSING");
-        const input = gameVersionInputSchema.parse(body);
+        // DEC-0265: checked here for every client, whatever the screen did.
+        ensure(
+          typeof body === "object" &&
+            body !== null &&
+            (body as { rightsConfirmed?: unknown }).rightsConfirmed === true,
+          400,
+          "RIGHTS_CONFIRMATION_REQUIRED",
+          "게임과 그 안의 그림·소리·코드를 공개할 권리가 있는지 확인해 주세요.",
+        );
+        const { rightsConfirmed: _confirmed, ...input } =
+          gameVersionInputSchema.parse(body);
         await db.query("DELETE FROM version_uploads WHERE expires_at<now()");
         const id = randomUUID();
         const expiresAt = new Date(Date.now() + UPLOAD_TICKET_SECONDS * 1000);
         await db.query(
-          "INSERT INTO version_uploads(id,app_id,user_id,input,expires_at) VALUES($1,$2,$3,$4,$5)",
-          [id, app.id, a.id, input, expiresAt],
+          "INSERT INTO version_uploads(id,app_id,user_id,input,expires_at,rights_confirmed_by,rights_confirmed_at,rights_text_version) VALUES($1,$2,$3,$4,$5,$3,now(),$6)",
+          [id, app.id, a.id, input, expiresAt, RIGHTS_TEXT_VERSION],
         );
         await audit(db, a.id, "version.upload_prepared", id, { appId: app.id });
         const ticket: GameUploadTicket = {

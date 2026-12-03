@@ -268,6 +268,7 @@ try {
       permissions: manifest.permissions,
       apiOrigins: manifest.apiOrigins,
       privacyNotice: manifest.privacyNotice,
+      rightsConfirmed: true,
     },
   );
   const version = await request(
