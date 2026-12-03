@@ -100,6 +100,12 @@ export function GameUpload({
         <h1 id="upload-title">{game ? `${game.name} · 새 버전 올리기` : "새 게임 올리기"}</h1>
         <p>올려도 바로 공개되지 않습니다. 내 게임에서 먼저 플레이해 보고 「이 버전 공개」를 누르세요. 버전 번호는 서버가 1, 2, 3… 순서로 붙입니다.</p>
       </div>
+      {/* DEC-0266 4: the first release takes no games that use realtime connections. The run CSP
+          blocks WebSocket only; WebRTC, WebTransport and EventSource are not blocked by the browser
+          (realtime-block check), so the wording promises no more than that. */}
+      <p className="notice" role="note" aria-label="실시간 연결 안내">
+        지금은 WebSocket 같은 실시간 연결을 쓰는 게임을 받지 않습니다. 등록한 외부 서버 주소라도 일반 요청(fetch)만 지원하며, WebSocket 연결은 열리지 않습니다.
+      </p>
       <form className="upload-form" onSubmit={e => {
         e.preventDefault();
         if (!file) return;
@@ -197,7 +203,7 @@ export function GameUpload({
             </label>
           ))}
         </fieldset>
-        <Field label="외부 서버 주소 (선택)" hint="외부 서버를 쓰는 게임만 https:// 주소를 한 줄에 하나씩 적고 위에서 「외부 서버 이용」을 고릅니다. 적은 주소에만 접속할 수 있습니다.">
+        <Field label="외부 서버 주소 (선택)" hint="외부 서버를 쓰는 게임만 https:// 주소를 한 줄에 하나씩 적고 위에서 「외부 서버 이용」을 고릅니다. 적은 주소에 일반 요청만 보낼 수 있습니다(실시간 연결은 안 됨).">
           <textarea name="apiOrigins" maxLength={1200} rows={2} />
         </Field>
         <Field label="개인정보 처리 안내 (선택)">

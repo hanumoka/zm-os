@@ -41,8 +41,14 @@ export async function serveAssets(db: Database, cfg: Config): Promise<Server> {
       // Engines (Godot .pck, Unity .data/.wasm, Emscripten) fetch their own files. connect-src allows
       // only this session's own asset folder (path-limited, same grant) besides the declared
       // external origins; other games' files and other sessions stay blocked.
+      // DEC-0266 2: no realtime persistent connections, even to declared origins. The declared
+      // origins are http(s) only, and connect-src does not let an http(s) source match ws:/wss:
+      // (checked in Chrome 158 by the realtime-block web check), so WebSocket is refused. CSP cannot
+      // tell EventSource or WebTransport to a declared https origin from a plain request, and
+      // `webrtc 'block'` is ignored by Chrome 158 ("Unrecognized directive"); it is kept so browsers
+      // that implement the CSP3 directive block WebRTC. Those gaps are recorded in the docs.
       const ownFiles = `${cfg.assetOrigin}/apps/${sessionId}/${versionId}/${grant}/`;
-      const csp = `default-src 'none'; script-src ${cfg.assetOrigin} 'unsafe-inline' 'wasm-unsafe-eval'; style-src ${cfg.assetOrigin} 'unsafe-inline'; img-src ${cfg.assetOrigin} data:; font-src ${cfg.assetOrigin}; media-src ${cfg.assetOrigin}; connect-src ${[ownFiles, ...session.manifest.apiOrigins].join(" ")}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors ${cfg.webOrigin}; sandbox allow-scripts`;
+      const csp = `default-src 'none'; script-src ${cfg.assetOrigin} 'unsafe-inline' 'wasm-unsafe-eval'; style-src ${cfg.assetOrigin} 'unsafe-inline'; img-src ${cfg.assetOrigin} data:; font-src ${cfg.assetOrigin}; media-src ${cfg.assetOrigin}; connect-src ${[ownFiles, ...session.manifest.apiOrigins].join(" ")}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors ${cfg.webOrigin}; webrtc 'block'; sandbox allow-scripts`;
       res.set("Content-Security-Policy", csp);
       res.set(
         "Permissions-Policy",

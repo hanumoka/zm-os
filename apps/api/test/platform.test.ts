@@ -526,6 +526,8 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.match(ownFolder(memoSession),new RegExp(`/apps/${memoSession.id}/${memoSession.versionId}/[^/]+/$`));
       assert.equal((await alice.call(`/app-sessions/${memoSession.id}`)).status,403);
       const asset=await fetch(memoSession.documentUrl);assert.equal(asset.status,200);assert.match(asset.headers.get('content-security-policy')??'',/sandbox allow-scripts/);
+      // DEC-0266 2: no scheme-only or ws(s) source that would let a game open a WebSocket; WebRTC block for browsers that support it.
+      const runCsp=(await fetch(externalSession.documentUrl)).headers.get('content-security-policy')??'';assert.match(runCsp,/; webrtc 'block';/);assert.doesNotMatch(runCsp,/wss?:|'self'|\*/);
       const encodedAsset=new URL('./'+encodeURIComponent('한글 폴더')+'/'+encodeURIComponent('시험 파일.JS'),memoSession.documentUrl);const script=await fetch(encodedAsset);assert.equal(script.status,200);assert.match(script.headers.get('content-type')??'',/^text\/javascript/);assert.equal(await script.text(),'globalThis.assetBoundary = "encoded-path";');
       assert.equal((await fetch(memoSession.documentUrl.replace(/\/\d+\.[A-Za-z0-9_-]+\//,'/bad/'))).status,403);
       await bob.ok(`/me/apps/${memo.id}`,'PUT',{});
