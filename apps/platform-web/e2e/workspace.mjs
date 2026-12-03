@@ -39,9 +39,9 @@ try{
   await db.query('DELETE FROM workspaces WHERE user_id=ANY($1::uuid[])',[[a.me.id,other.me.id]]);
   await a.context.addInitScript(({id})=>{if(window===window.top)localStorage.setItem('zm-os:desktop:v1:'+id,JSON.stringify({wallpaper:'sand',positions:{store:{column:2,row:2}}}));},{id:a.me.id});
   await b.context.addInitScript(({id})=>{if(window===window.top)localStorage.setItem('zm-os:desktop:v1:'+id,JSON.stringify({wallpaper:'night',positions:{store:{column:0,row:0}}}));},{id:b.me.id});
-  await a.page.goto(origin);await until(async()=>(await a.workspace()).revision===1);
-  await wallpaper(a,'sand');await b.page.goto(origin);await wallpaper(b,'sand');
-  await other.page.goto(origin);await wallpaper(other,'sky');assert.equal((await other.workspace()).revision,0);
+  await a.page.goto(origin+"/desktop");await until(async()=>(await a.workspace()).revision===1);
+  await wallpaper(a,'sand');await b.page.goto(origin+"/desktop");await wallpaper(b,'sand');
+  await other.page.goto(origin+"/desktop");await wallpaper(other,'sky');assert.equal((await other.workspace()).revision,0);
   assert.equal(await b.page.locator('[data-icon="store"]').evaluate(el=>el.style.left),'224px');
   pass('기존 로컬 배경·아이콘의 최초 이전·서버 설정 우선·같은 계정 공유·다른 계정 분리');
 
@@ -87,7 +87,7 @@ try{
   await owner.request('/operator/versions/'+version.id+'/decisions','POST',{decision:'approved',reason:'창 복원용 메모'});
   const appState=async()=>(await owner.request('/operator/apps')).find(x=>x.id===app.id);
   await owner.request('/developer/apps/'+app.id+'/releases','POST',{versionId:version.id,revision:(await appState()).revision});
-  step='layout';await a.page.goto(origin);await a.page.getByRole('button',{name:'앱 둘러보기',exact:true}).click();
+  step='layout';await a.page.goto(origin+"/desktop");await a.page.getByRole('button',{name:'앱 둘러보기',exact:true}).click();
   await a.page.locator('.app-card').filter({has:a.page.getByRole('heading',{name:'작업공간 메모',exact:true})}).getByRole('button',{name:'앱 열기',exact:true}).click();
   await a.page.getByRole('button',{name:'동의하고 실행',exact:true}).click();
   const appWindow=a.page.locator('[data-kind="app"]');await appWindow.frameLocator('iframe').locator('#note').waitFor();
@@ -134,7 +134,7 @@ try{
   await b.page.getByText('1개 창을 복원했습니다.',{exact:true}).waitFor();assert.equal(await b.page.locator('[data-kind="app"]').count(),0);
   pass('앱 중지·동의 철회를 창 복원으로 우회하지 않으며 실패 항목 안내');
 
-  step='identity';await a.page.goto(origin);await settings(a);
+  step='identity';await a.page.goto(origin+"/desktop");await settings(a);
   await a.context.route('**/v1/me/workspace',route=>route.abort('failed'));
   await a.page.getByRole('button',{name:'모래',exact:true}).click();await a.page.getByRole('button',{name:'작업공간 다시 시도',exact:true}).waitFor();
   await a.context.request.post('/v1/test/login',{headers:{Origin:origin},data:{subject:'bob',provider:'google',ageConfirmed:true}});

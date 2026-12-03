@@ -12,8 +12,22 @@ import { desktopReducer, emptyDesktop, type DesktopWindow, type SystemApp } from
 import type { RunAction } from "./types";
 import { useWorkspace } from "./use-workspace";
 import { WorkspaceSettings } from "./WorkspaceSettings";
+import { CommunityLayout } from "./CommunityLayout";
+import { GameList } from "./GameList";
+import { GamePage } from "./GamePage";
+import { GamePlay } from "./GamePlay";
+import { MyGames } from "./MyGames";
+import { GameUpload } from "./GameUpload";
+import { Link, navigate, paths, rememberReturn, takeReturn, useRoute } from "./router";
 
+/**
+ * Page shell. The game community screens are the first screen (zm-docs DEC-0279); the virtual-OS
+ * desktop stays at /desktop with its tests until it is removed. Login, email links and account
+ * state are shared by both.
+ */
 export function App(): React.JSX.Element {
+  // Notices belong to the page they were shown on; the desktop keeps its own window notices.
+  const route = useRoute(next => { if (next.name !== "desktop") { setError(""); setMessage(""); } });
   const [user, setUser] = useState<UserView | null>(null);
   const currentUser = useRef<UserView | null>(null);
   const refreshSequence = useRef(0);
@@ -190,6 +204,19 @@ export function App(): React.JSX.Element {
     window.addEventListener("zm-host-back", back);
     return () => window.removeEventListener("zm-host-back", back);
   }, [desktop.active, desktop.windows]);
+  // Login returns to the page that asked for it (DEC-0231): directly, or after an OAuth round trip.
+  const loginNext = route.name === "login" ? route.next : null;
+  useEffect(() => {
+    if (loginNext === null || !ready) return;
+    if (user) { takeReturn(); navigate(loginNext, true); }
+    else rememberReturn(loginNext);
+  }, [loginNext, ready, user]);
+  const onList = route.name === "list";
+  useEffect(() => {
+    if (!user || !onList) return;
+    const next = takeReturn();
+    if (next && next !== "/") navigate(next, true);
+  }, [user, onList]);
   if (lookupSecret) return <main className="standalone"><WithdrawalStatus secret={lookupSecret} onExit={() => setLookupSecret("")} /></main>;
   if (emailAction) return <main className="standalone">
     {error && <p className="notice error" role="alert">{error}</p>}
@@ -198,6 +225,39 @@ export function App(): React.JSX.Element {
   if (enrollment) return <main className="standalone"><Enrollment onComplete={() => {
     setEnrollment(false); history.replaceState(null, "", location.pathname); void refreshUser();
   }} /></main>;
+  const notifications = <>
+    {error && <div className="notice error" role="alert"><span>{error}</span><button aria-label="오류 안내 닫기" onClick={() => setError("")}>닫기</button></div>}
+    {message && <div className="notice success" role="status"><span>{message}</span><button aria-label="안내 닫기" onClick={() => setMessage("")}>닫기</button></div>}
+    {user?.status === "suspended" && <div className="notice error" role="alert">계정 이용이 정지되었습니다. 계정 안내와 탈퇴만 이용할 수 있습니다.</div>}
+    {user?.requiresReauth && <div className="notice error" role="alert">계속 이용하려면 내 계정에서 재인증해 주세요. 이용 정지가 해제되어도 이전 실행 권한은 복구되지 않습니다.</div>}
+  </>;
+  if (route.name === "play")
+    return <div className="community-play">
+      {(error || message) && <div className="community-play-notices">{notifications}</div>}
+      <GamePlay key={route.id} id={route.id} user={user} ready={ready} busy={busy} run={run} revision={revision}
+        onClosed={setMessage} />
+    </div>;
+  if (route.name !== "desktop") {
+    const common = { user, revision, busy, run };
+    const page = ((): React.JSX.Element => {
+      switch (route.name) {
+        case "list": return <GameList revision={revision} />;
+        case "game": return <GamePage key={route.id} id={route.id} user={user} revision={revision} onCopied={setMessage} />;
+        case "my-games": return <MyGames {...common} />;
+        case "new-game": return <GameUpload key="new" user={user} busy={busy} run={run} />;
+        case "new-version": return <GameUpload key={route.id} gameId={route.id} user={user} busy={busy} run={run} />;
+        case "login": case "account": return <div className="community-account-page">
+          <Account {...common} testMode={testMode} mailboxUrl={mailboxUrl} onWithdraw={secret => {
+            acceptUser(null); if (secret) setLookupSecret(secret);
+          }} />
+        </div>;
+        default: return <section className="game-unavailable"><h1>페이지를 찾을 수 없습니다.</h1><Link to={paths.list()}>게임 목록으로</Link></section>;
+      }
+    })();
+    return <CommunityLayout route={route} user={user} ready={ready} busy={busy} onLogout={logout} notifications={notifications}>
+      {page}
+    </CommunityLayout>;
+  }
   const renderWindow = (win: DesktopWindow): React.JSX.Element | null => {
     if (win.session && user) return <AppRunner session={win.session} user={user} windowed
       active={desktop.active === win.id && !win.minimized} authorizationRevision={revision}
@@ -218,10 +278,5 @@ export function App(): React.JSX.Element {
   return <Desktop state={desktop} dispatch={dispatch} user={user} ready={ready} busy={busy} testMode={testMode}
     sync={sync} preferences={snapshot}
     onOpen={openSystem} onClose={closeWindow} renderWindow={renderWindow} onLogout={logout}
-    notifications={<>
-      {error && <div className="notice error" role="alert"><span>{error}</span><button aria-label="오류 안내 닫기" onClick={() => setError("")}>닫기</button></div>}
-      {message && <div className="notice success" role="status"><span>{message}</span><button aria-label="안내 닫기" onClick={() => setMessage("")}>닫기</button></div>}
-      {user?.status === "suspended" && <div className="notice error" role="alert">계정 이용이 정지되었습니다. 계정 안내와 탈퇴만 이용할 수 있습니다.</div>}
-      {user?.requiresReauth && <div className="notice error" role="alert">계속 이용하려면 내 계정에서 재인증해 주세요. 이용 정지가 해제되어도 이전 실행 권한은 복구되지 않습니다.</div>}
-    </>} />;
+    notifications={notifications} />;
 }

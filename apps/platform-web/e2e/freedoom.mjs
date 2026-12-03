@@ -51,7 +51,7 @@ try{
   await developer.request('/developer/apps/'+app.id+'/releases','POST',{versionId:version.id,revision:apps.find(item=>item.id===app.id).revision});
   pass('일반 개발자 신청→별도 운영자 승인→ZIP 검증→버전 검수→개발자 공개 ('+zip.length+' bytes)');
   step='store-launch';const page=user.page;
-  await page.goto(origin);await page.getByRole('button',{name:'앱 둘러보기',exact:true}).click();
+  await page.goto(origin+"/desktop");await page.getByRole('button',{name:'앱 둘러보기',exact:true}).click();
   await page.locator('.app-card').filter({has:page.getByRole('heading',{name:manifest.name,exact:true})}).getByRole('button',{name:'앱 열기',exact:true}).click();
   await page.getByRole('button',{name:'동의하고 실행',exact:true}).click();
   const win=page.locator('[data-kind="app"]').filter({has:page.locator('iframe[title="'+manifest.name+'"]')});

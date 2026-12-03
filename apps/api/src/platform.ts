@@ -57,6 +57,8 @@ import {
 import {
   type AppRow,
   store,
+  publicGames,
+  publicGame,
   requireApp,
   owned,
   currentVersion,
@@ -724,6 +726,11 @@ export class Platform {
       ensure(app, 404, "APP_NOT_FOUND");
       return app;
     }
+    // DEC-0234: the public game list and game page need no login and return public fields only.
+    if (method === "GET" && path === "/games")
+      return publicGames(db, String(req.query.q ?? ""));
+    if (method === "GET" && segments[0] === "games" && segments.length === 2)
+      return publicGame(db, segments[1] ?? "");
     if (method === "POST" && path === "/app-auth/exchange")
       return exchange(db, req, this.cfg);
     if (method === "POST" && path === "/app-auth/introspect")
@@ -1298,7 +1305,8 @@ export class Platform {
         const reviewOn = await gameReviewEnabled(db);
         await clearForPublication(db, app.id, data.versionId, reviewOn);
         await db.query(
-          "UPDATE apps SET current_version_id=$1,published=true,revision=revision+1 WHERE id=$2",
+          // DEC-0269: the list orders by when the game became public; a new version keeps it.
+          "UPDATE apps SET current_version_id=$1,published=true,published_at=CASE WHEN published AND published_at IS NOT NULL THEN published_at ELSE now() END,revision=revision+1 WHERE id=$2",
           [data.versionId, app.id],
         );
         await audit(db, a.id, "app.released", app.id, {
@@ -1330,7 +1338,7 @@ export class Platform {
           await clearForPublication(db, app.id, current.id, reviewOn);
         }
         await db.query(
-          "UPDATE apps SET published=$1,revision=revision+1 WHERE id=$2",
+          "UPDATE apps SET published=$1,published_at=CASE WHEN $1 AND NOT published THEN now() ELSE published_at END,revision=revision+1 WHERE id=$2",
           [data.published, app.id],
         );
         await audit(db, a.id, "app.publication", app.id, {

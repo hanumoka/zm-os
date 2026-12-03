@@ -1,0 +1,87 @@
+import { useEffect, useState } from "react";
+import type { PublicGameView, UserView } from "@zm/platform-contracts";
+import { api, ApiError, errorMessage } from "./api";
+import { Link, navigate, paths } from "./router";
+/** Shown for missing, unpublished, stopped and deleted games alike (zm-docs DEC-0254). */
+export function GameUnavailable(): React.JSX.Element {
+  return (
+    <section className="game-unavailable">
+      <h1>이용할 수 없는 게임입니다.</h1>
+      <Link to={paths.list()}>게임 목록으로</Link>
+    </section>
+  );
+}
+/**
+ * Game page and share URL. Non-members read it; playing needs a login (DEC-0234, DEC-0231).
+ * No report button in the first release (DEC-0256).
+ */
+export function GamePage({
+  id,
+  user,
+  revision,
+  onCopied,
+}: {
+  id: string;
+  user: UserView | null;
+  revision: number;
+  onCopied: (message: string) => void;
+}): React.JSX.Element {
+  const [game, setGame] = useState<PublicGameView | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "unavailable" | "error">("loading");
+  const [loadError, setLoadError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void api<PublicGameView>(`/games/${encodeURIComponent(id)}`)
+      .then(result => { if (active) { setGame(result); setState("ready"); } })
+      .catch(e => {
+        if (!active) return;
+        if (e instanceof ApiError && e.status === 404) setState("unavailable");
+        else { setLoadError(errorMessage(e)); setState("error"); }
+      });
+    return (): void => { active = false; };
+  }, [id, revision]);
+  if (state === "unavailable") return <GameUnavailable />;
+  if (state === "error") return <p role="alert" className="error-text">{loadError}</p>;
+  if (!game) return <p role="status">게임 정보를 불러오고 있습니다…</p>;
+  const shareUrl = new URL(paths.game(game.id), location.origin).toString();
+  const blocked = user?.status === "suspended" || user?.requiresReauth;
+  return (
+    <article className="game-page" aria-labelledby="game-title">
+      <div className="game-hero" aria-hidden="true">{game.name.slice(0, 1)}</div>
+      <div className="game-summary">
+        <h1 id="game-title">{game.name}</h1>
+        <p className="game-card-meta">버전 {game.version} · <span className="free">무료</span></p>
+        <div className="actions">
+          {user ? (
+            <button type="button" className="primary" disabled={blocked} onClick={() => navigate(paths.play(game.id))}>
+              ▶ 플레이
+            </button>
+          ) : (
+            <button type="button" className="primary" onClick={() => navigate(paths.login(paths.game(game.id)))}>
+              ▶ 로그인하고 플레이
+            </button>
+          )}
+        </div>
+        {!user && <p className="muted">소개는 로그인 없이 볼 수 있습니다. 플레이하려면 로그인해 주세요.</p>}
+        {blocked && <p className="error-text">지금 계정 상태로는 플레이할 수 없습니다. 내 계정에서 확인해 주세요.</p>}
+        <div className="share">
+          <label className="field">
+            <span>공유 주소</span>
+            <input readOnly value={shareUrl} onFocus={e => e.currentTarget.select()} />
+          </label>
+          <button type="button" onClick={() => {
+            const failed = "복사하지 못했습니다. 공유 주소 칸의 주소를 직접 복사해 주세요.";
+            if (!("clipboard" in navigator)) return onCopied(failed);
+            void navigator.clipboard.writeText(shareUrl)
+              .then(() => onCopied("공유 주소를 복사했습니다."))
+              .catch(() => onCopied(failed));
+          }}>공유 주소 복사</button>
+        </div>
+      </div>
+      <section className="game-description" aria-labelledby="game-description-title">
+        <h2 id="game-description-title">소개</h2>
+        <p className="preserve-lines">{game.description}</p>
+      </section>
+    </article>
+  );
+}

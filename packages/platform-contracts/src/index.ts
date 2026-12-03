@@ -185,6 +185,22 @@ export interface AppView {
   available?: boolean;
   unavailableReason?: string;
 }
+/**
+ * One game in the public list (DEC-0234, DEC-0269). Public fields only: no owner, permissions,
+ * external origins or review data. A member display name is not decided yet, so none is sent.
+ */
+export interface PublicGameSummary {
+  id: string;
+  name: string;
+  /** Server-numbered version currently public (DEC-0264). */
+  version: string;
+  /** When the game last became public; the list is ordered by this, newest first. */
+  publishedAt: string;
+}
+/** Public game page. Unavailable games answer 404 GAME_UNAVAILABLE without any game data (DEC-0254). */
+export interface PublicGameView extends PublicGameSummary {
+  description: string;
+}
 export interface AppSessionView {
   id: string;
   appId: string;

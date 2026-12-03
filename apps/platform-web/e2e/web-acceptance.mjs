@@ -76,7 +76,7 @@ const request = async (
   return response.json();
 };
 const login = async (target, subject = "alice", provider = "github") => {
-  await target.goto(origin);
+  await target.goto(origin+"/desktop");
   await target
     .getByRole("heading", { name: "zm-os 데스크톱", exact: true })
     .waitFor();
@@ -389,7 +389,7 @@ try {
   pass("운영자의 타인 앱 수정·공개 제어 미노출과 직접 소유자 API 거부");
 
   const visitor = await newPage();
-  await visitor.goto(origin);
+  await visitor.goto(origin+"/desktop");
   await details(visitor, memo);
   await visitor
     .getByRole("dialog")
@@ -607,7 +607,7 @@ try {
   frame = await launch(page, memo);
   const clearing = await page.context().newPage();
   clearing.on("dialog", (dialog) => dialog.accept());
-  await clearing.goto(origin);
+  await clearing.goto(origin+"/desktop");
   await nav(clearing, "내 계정");
   await managedConsent(clearing, memo)
     .getByRole("button", { name: "이 기기의 앱 데이터 삭제", exact: true })

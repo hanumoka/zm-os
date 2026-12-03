@@ -1,0 +1,244 @@
+/* Game community screens (zm-docs DEC-0279). Layout only; colors come from styles.css. */
+.community {
+  min-height: 100dvh;
+}
+.community-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.6rem clamp(1rem, 4vw, 2.5rem);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.community-header a {
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 650;
+}
+.community-logo {
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+}
+.community-header nav a {
+  padding: 0.4rem 0.2rem;
+  border-bottom: 2px solid transparent;
+}
+.community-header nav a[aria-current="page"] {
+  color: var(--blue);
+  border-bottom-color: var(--blue);
+}
+.community-account {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.community-account a[aria-current="page"] {
+  color: var(--blue);
+}
+.community-header a.button.primary {
+  color: #fff;
+}
+.community-main {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+  outline: none;
+}
+.community-title {
+  margin: 1rem 0 1.5rem;
+}
+.community-title h1 {
+  margin: 0;
+}
+.community-title p {
+  color: var(--muted);
+  margin: 0.4rem 0 0;
+  max-width: 62ch;
+}
+.community-title.with-action {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.game-search input {
+  width: min(100%, 420px);
+  min-height: 44px;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid #c9d5e8;
+  border-radius: 8px;
+  background: #fff;
+}
+.game-grid {
+  list-style: none;
+  padding: 0;
+  margin: 1.5rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 1.2rem;
+}
+.game-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  height: 100%;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  text-decoration: none;
+}
+.game-card:hover,
+.game-card:focus-visible {
+  border-color: #5275bf;
+}
+.game-thumb,
+.game-hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  background: var(--soft);
+  color: #5275bf;
+  font-size: 2rem;
+  font-weight: 700;
+}
+.game-card-name {
+  font-size: 1.02rem;
+  overflow-wrap: anywhere;
+}
+.game-card-meta {
+  color: var(--muted);
+  font-size: 0.88rem;
+  margin: 0;
+}
+.free {
+  color: #2b6240;
+  font-weight: 650;
+}
+.game-page {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr);
+  gap: 1.5rem 2rem;
+  margin-top: 1rem;
+}
+.game-summary h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.game-description {
+  grid-column: 1 / -1;
+}
+.share {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.share .field {
+  flex: 1;
+  min-width: 200px;
+  margin: 0;
+}
+.share input {
+  width: 100%;
+}
+.game-unavailable,
+.play-message {
+  text-align: center;
+  padding: 4rem 1rem;
+}
+.community-play {
+  min-height: 100dvh;
+}
+.community-play-notices {
+  padding: 0 1rem;
+}
+.play-consent {
+  max-width: 720px;
+  margin: 2rem auto;
+  padding: 1.5rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.my-games,
+.version-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.my-game {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1.2rem 1.4rem;
+  margin-bottom: 1.2rem;
+}
+.my-game-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+.my-game-heading h2 {
+  margin: 0;
+}
+.game-state {
+  font-size: 0.85rem;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: var(--soft);
+}
+.game-state.is-stopped {
+  background: #fff0f1;
+  color: var(--danger);
+}
+.version-list > li {
+  border-top: 1px solid var(--line);
+  padding: 0.8rem 0 0.2rem;
+  margin-top: 0.8rem;
+}
+.version-list > li > strong {
+  margin-right: 0.6rem;
+}
+.version-state {
+  color: var(--muted);
+  margin-right: 0.6rem;
+}
+.upload-form {
+  max-width: 740px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1.5rem 1.8rem;
+}
+.upload-form textarea,
+.upload-form input:not([type="checkbox"]) {
+  width: 100%;
+}
+.upload-form fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 1rem 0;
+  padding: 0.6rem 1rem;
+}
+.upload-form .check {
+  margin: 0.5rem 0;
+}
+@media (max-width: 720px) {
+  .community-header {
+    flex-wrap: wrap;
+    gap: 0.6rem 1rem;
+  }
+  .game-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

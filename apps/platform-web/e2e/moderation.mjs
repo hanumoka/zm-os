@@ -53,7 +53,7 @@ async function reviews() {
   await page.getByRole('heading',{name:'앱 버전 검수 기준',exact:true}).waitFor();
 }
 try {
-  await page.goto(origin);
+  await page.goto(origin+"/desktop");
   await page.getByRole('button',{name:'로그인',exact:true}).click();
   await page.getByRole('combobox',{name:'시험 사용자',exact:true}).selectOption('owner');
   await page.getByRole('combobox',{name:'모의 로그인 제공자',exact:true}).selectOption('google');

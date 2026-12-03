@@ -14,24 +14,30 @@ export function VersionPreview({
   busy,
   run,
   onLaunch,
+  variant = "review",
+  disabled = false,
 }: {
   version: AppVersion;
   busy: boolean;
   run: RunAction;
   onLaunch: (session: AppSessionView) => void;
+  /** "owner": the community's 「먼저 플레이해 보기」 for the game's owner (zm-docs DEC-0252 3). */
+  variant?: "review" | "owner";
+  disabled?: boolean;
 }): React.JSX.Element {
+  const owner = variant === "owner";
   const [open, setOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   return (
     <>
       <button
-        disabled={busy || version.validationStatus !== "passed"}
+        disabled={busy || disabled || version.validationStatus !== "passed"}
         onClick={() => {
           setOpen(true);
           setConfirmed(false);
         }}
       >
-        검수용 실행
+        {owner ? "먼저 플레이해 보기" : "검수용 실행"}
       </button>
       {open && (
         <Modal
@@ -41,7 +47,7 @@ export function VersionPreview({
           }}
         >
           <div className="dialog-heading">
-            <span className="app-category">비공개 검수</span>
+            <span className="app-category">{owner ? "공개 전 확인" : "비공개 검수"}</span>
             <button
               disabled={busy}
               aria-label="검수 안내 닫기"
@@ -50,10 +56,11 @@ export function VersionPreview({
               닫기
             </button>
           </div>
-          <h2 id="preview-title">{version.manifest.name} 검수용 실행</h2>
+          <h2 id="preview-title">{version.manifest.name} {owner ? "먼저 플레이해 보기" : "검수용 실행"}</h2>
           <p>
-            버전 {version.manifest.version}의 내용을 확인합니다. 검수용 저장
-            데이터와 사용자 식별자는 일반 이용자의 앱 실행과 분리됩니다.
+            {owner
+              ? `버전 ${version.manifest.version}을 공개 전에 소유자만 실행합니다. 이 실행의 저장 데이터와 사용자 식별자는 공개 뒤 일반 플레이와 분리됩니다.`
+              : `버전 ${version.manifest.version}의 내용을 확인합니다. 검수용 저장 데이터와 사용자 식별자는 일반 이용자의 앱 실행과 분리됩니다.`}
           </p>
           <h3>허용하는 기능</h3>
           <ul>
@@ -79,7 +86,7 @@ export function VersionPreview({
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
-            위 내용을 확인하고 검수용 실행에 동의합니다.
+            {owner ? "위 내용을 확인하고 실행합니다." : "위 내용을 확인하고 검수용 실행에 동의합니다."}
           </label>
           <button
             className="primary"
@@ -96,7 +103,7 @@ export function VersionPreview({
               });
             }}
           >
-            동의하고 검수 시작
+            {owner ? "확인하고 플레이" : "동의하고 검수 시작"}
           </button>
           {busy && (
             <p role="status">

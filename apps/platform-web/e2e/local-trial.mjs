@@ -61,7 +61,7 @@ const selectManaged = async () => {
 };
 let appId = "";
 try {
-  await page.goto(process.env.ZM_WEB_URL ?? "http://localhost:4300");
+  await page.goto((process.env.ZM_WEB_URL ?? "http://localhost:4300") + "/desktop");
   await page
     .getByRole("heading", { name: "zm-os 데스크톱" })
     .waitFor();
@@ -243,7 +243,7 @@ try {
   await page.screenshot({ path: path.join(output, "app-running.png") });
   pass("첫 실행 동의·iframe 격리·SDK 저장·재실행 복원");
   const operator = await context.newPage();
-  await operator.goto(process.env.ZM_WEB_URL ?? "http://localhost:4300");
+  await operator.goto((process.env.ZM_WEB_URL ?? "http://localhost:4300") + "/desktop");
   await operator
     .getByRole("button", { name: "운영 관리", exact: true })
     .click();
