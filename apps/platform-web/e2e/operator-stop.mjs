@@ -193,6 +193,22 @@ try {
   await owner.getByText('이용 중', { exact: true }).waitFor();
   await operator.screenshot({ path: join(output, 'operator-members.png'), fullPage: true });
   pass('게임 소유자의 계정을 정지해도 그 게임은 공개 상태로 남음');
+
+  // The `all` web-check set shares one database. Undo this check's member suspension and remove
+  // its game so later checks (e.g. external-deletion, which expects alice to own no games and
+  // logs in as bob) start from the same state as when run alone.
+  step = 'cleanup';
+  await members.fill(bobId);await members.press('Enter');
+  await member.getByLabel('해제 사유').fill('시험 정지 해제');
+  await member.getByRole('button', { name: '정지 해제', exact: true }).click();
+  await member.getByText('이용 중', { exact: true }).waitFor();
+  // After a suspension the old session must re-authenticate, so start a fresh sign-in.
+  await creator.context().clearCookies();
+  await login(creator, 'alice', '/my/games');
+  const owned = (await api(creator, '/developer/apps')).find((app) => app.id === game.id);
+  assert.ok(owned, '정리할 시험 게임');
+  await api(creator, `/developer/apps/${game.id}`, 'DELETE', { confirmed: true, revision: owned.revision });
+  assert.equal((await api(creator, '/developer/apps')).length, 0, '시험 게임 정리');
   assert.deepEqual(errors, []);completed = true;
 } catch (error) {
   // Assertion and locator timeout messages carry no secrets; other errors are not printed.
