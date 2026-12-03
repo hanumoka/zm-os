@@ -31,13 +31,16 @@ const tests = {
   moderation: 'moderation.mjs',
   'runner-lifecycle': 'runner-lifecycle.mjs',
   desktop: 'desktop.mjs',
-  'desktop-icons': 'desktop-icons.mjs',
   'email-auth': 'email-auth.mjs',
   'cloud-notes': 'cloud-notes.mjs',
   freedoom: 'freedoom.mjs',
   workspace: 'workspace.mjs',
   // Withdraws its own test member `leaver` only, so it does not change the members other checks use.
   'withdrawal-games': 'withdrawal-games.mjs',
+  // Old virtual-OS desktop icons check, last: it failed intermittently at its `menu`/`drag` steps
+  // (it acted before the desktop was ready), and `all` stops at the first failure, so it must not hide
+  // the community checks. It touches only the guest's browser storage and alice's workspace layout.
+  'desktop-icons': 'desktop-icons.mjs',
 };
 const mode = process.argv[2] ?? 'all';
 assert.ok(mode === 'all' || Object.hasOwn(tests, mode), '알려진 웹 인수 시험 이름만 지정하세요.');
