@@ -28,6 +28,9 @@ export interface AppVersion {
   reviewStatus: string;
   reason?: string;
   validationError?: string;
+  /** Owner's own "no paid sale/ads" confirmation (DEC-0252); not a platform check. */
+  noPaymentsAdsConfirmedBy?: string | null;
+  publishedWithoutReviewAt?: string | null;
 }
 export interface Report {
   id: string;

@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   permissions,
+  NO_PAYMENTS_OR_ADS_TEXTS,
+  NO_PAYMENTS_OR_ADS_TEXT_VERSION,
   RIGHTS_TEXTS,
   RIGHTS_TEXT_VERSION,
   type AppSessionView,
   type DeveloperProfileView,
+  type GameReviewSettingView,
   type GameUploadTicket,
   type UserView,
 } from "@zm/platform-contracts";
@@ -49,6 +52,7 @@ export function Developer({
   const [apps, setApps] = useState<ManagedApp[]>([]);
   const [profile, setProfile] = useState<DeveloperProfileView | null>(null);
   const [deletions, setDeletions] = useState<DeletionRequest[]>([]);
+  const [reviewOn, setReviewOn] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [loadError, setLoadError] = useState("");
   const userId = user?.id;
@@ -62,14 +66,22 @@ export function Developer({
       api<ManagedApp[]>("/developer/apps"),
       api<DeletionRequest[]>("/developer/deletion-requests"),
       api<DeveloperProfileView>("/developer/profile"),
+      api<GameReviewSettingView>("/developer/game-version-review"),
     ])
       .then(
-        ([applicationResult, appResults, deletionResults, profileResult]) => {
+        ([
+          applicationResult,
+          appResults,
+          deletionResults,
+          profileResult,
+          reviewResult,
+        ]) => {
           if (!active) return;
           setApplication(applicationResult);
           setApps(appResults);
           setDeletions(deletionResults);
           setProfile(profileResult);
+          setReviewOn(reviewResult.enabled);
         },
       )
       .catch((e) => {
@@ -235,6 +247,7 @@ export function Developer({
             <ManagedAppEditor
               key={selected.id}
               app={selected}
+              reviewOn={reviewOn}
               revision={revision}
               busy={busy}
               run={run}
@@ -328,12 +341,15 @@ export function Developer({
 }
 function ManagedAppEditor({
   app,
+  reviewOn,
   revision,
   busy,
   run,
   onLaunch,
 }: {
   app: ManagedApp;
+  /** DEC-0252: operator setting; off means the owner publishes without approval. */
+  reviewOn: boolean;
   revision: number;
   busy: boolean;
   run: RunAction;
@@ -426,7 +442,10 @@ function ManagedAppEditor({
       <h3>새 버전 제출</h3>
       <p>
         맨 위에 index.html이 있는 게임 ZIP을 올립니다. 버전 번호는 서버가
-        붙입니다. 검사 통과 후 검수를 요청하고, 승인된 버전을 직접 공개하세요.
+        붙입니다. 올린 버전은 공개 전까지 본인만 미리 실행할 수 있습니다.{" "}
+        {reviewOn
+          ? "검사 통과 후 검수를 요청하고, 승인된 버전을 직접 공개하세요."
+          : "지금은 운영자 검수가 꺼져 있어 검사를 통과한 버전을 바로 공개할 수 있습니다."}
       </p>
       <form
         onSubmit={(e) => {
@@ -448,6 +467,11 @@ function ManagedAppEditor({
                 privacyNotice: text("privacyNotice"),
                 // The server rejects the upload unless this is exactly true (DEC-0265).
                 rightsConfirmed: values.get("rightsConfirmed") === "yes",
+                // Required while review is off (DEC-0252); omitted when unchecked.
+                noPaymentsOrAdsConfirmed:
+                  values.get("noPaymentsOrAdsConfirmed") === "yes"
+                    ? true
+                    : undefined,
               },
             );
             if (file.size > ticket.limits.zipBytes)
@@ -500,6 +524,16 @@ function ManagedAppEditor({
           <input type="checkbox" name="rightsConfirmed" value="yes" required />
           {RIGHTS_TEXTS[RIGHTS_TEXT_VERSION]}
         </label>
+        <label>
+          <input
+            type="checkbox"
+            name="noPaymentsOrAdsConfirmed"
+            value="yes"
+            required={!reviewOn}
+          />
+          {NO_PAYMENTS_OR_ADS_TEXTS[NO_PAYMENTS_OR_ADS_TEXT_VERSION]}
+          {reviewOn ? " (검수 중에는 선택)" : ""}
+        </label>
         <Field label="웹 번들 ZIP">
           <input
             type="file"
@@ -521,8 +555,17 @@ function ManagedAppEditor({
               <div className="record-heading">
                 <strong>{version.manifest?.version ?? version.id}</strong>
                 <Status value={version.validationStatus} />
-                <Status value={version.reviewStatus} />
+                {(reviewOn || version.reviewStatus !== "not_submitted") && (
+                  <Status value={version.reviewStatus} />
+                )}
               </div>
+              <p className="muted">
+                {version.noPaymentsAdsConfirmedBy
+                  ? "올릴 때 유료 판매·광고 없음을 직접 확인함"
+                  : "유료 판매·광고 없음 확인 없음"}
+                {app.currentVersionId === version.id &&
+                  (app.published ? " · 공개 중인 버전" : " · 현재 버전(미공개)")}
+              </p>
               {version.validationError && (
                 <p className="error-text">{version.validationError}</p>
               )}
@@ -534,33 +577,39 @@ function ManagedAppEditor({
                   run={run}
                   onLaunch={onLaunch}
                 />
-                <button
-                  disabled={
-                    busy ||
-                    app.closed ||
-                    version.validationStatus !== "passed" ||
-                    ["in_review", "approved"].includes(version.reviewStatus)
-                  }
-                  onClick={() => {
-                    void run(
-                      () =>
-                        api(
-                          `/developer/versions/${version.id}/submit`,
-                          "POST",
-                          {},
-                        ),
-                      "검수를 요청했습니다.",
-                    );
-                  }}
-                >
-                  검수 요청
-                </button>
+                {reviewOn && (
+                  <button
+                    disabled={
+                      busy ||
+                      app.closed ||
+                      version.validationStatus !== "passed" ||
+                      ["in_review", "approved"].includes(version.reviewStatus)
+                    }
+                    onClick={() => {
+                      void run(
+                        () =>
+                          api(
+                            `/developer/versions/${version.id}/submit`,
+                            "POST",
+                            {},
+                          ),
+                        "검수를 요청했습니다.",
+                      );
+                    }}
+                  >
+                    검수 요청
+                  </button>
+                )}
                 <button
                   className="primary"
                   disabled={
                     busy ||
                     app.closed ||
-                    version.reviewStatus !== "approved" ||
+                    version.validationStatus !== "passed" ||
+                    (reviewOn
+                      ? version.reviewStatus !== "approved"
+                      : !version.noPaymentsAdsConfirmedBy ||
+                        version.reviewStatus === "rejected") ||
                     app.availability !== "allowed"
                   }
                   onClick={() => {
@@ -570,7 +619,9 @@ function ManagedAppEditor({
                           versionId: version.id,
                           revision: app.revision,
                         }),
-                      "승인된 버전을 공개했습니다.",
+                      reviewOn
+                        ? "승인된 버전을 공개했습니다."
+                        : "이 버전을 공개했습니다.",
                     );
                   }}
                 >
