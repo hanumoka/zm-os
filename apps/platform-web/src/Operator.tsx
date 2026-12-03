@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-import type { AppSessionView, UserView } from "@zm/platform-contracts";
+import type {
+  AppSessionView,
+  GameReviewSettingView,
+  UserView,
+} from "@zm/platform-contracts";
 import { api, errorMessage } from "./api";
 import { Empty, Field, SectionTitle, Status } from "./components";
 import type {
@@ -33,6 +37,8 @@ export function Operator({
   const [apps, setApps] = useState<ManagedApp[]>([]);
   const [users, setUsers] = useState<OperatorUser[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
+  const [reviewSetting, setReviewSetting] =
+    useState<GameReviewSettingView | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   useEffect(() => {
@@ -45,9 +51,11 @@ export function Operator({
       api<ManagedApp[]>("/operator/apps"),
       api<OperatorUser[]>("/operator/users"),
       api<Report[]>("/operator/reports"),
+      api<GameReviewSettingView>("/operator/settings/game-version-review"),
     ])
-      .then(([a, r, ap, u, re]) => {
+      .then(([a, r, ap, u, re, setting]) => {
         if (active) {
+          setReviewSetting(setting);
           setApplications(a);
           setReviews(r);
           setApps(ap);
@@ -90,6 +98,45 @@ export function Operator({
           </button>
         ))}
       </nav>
+      {tab === "reviews" && reviewSetting && (
+        <section className="form-section" aria-labelledby="review-setting-title">
+          <h2 id="review-setting-title">게임 버전 검수 설정</h2>
+          <p>
+            현재 <strong>{reviewSetting.enabled ? "켜짐" : "꺼짐"}</strong>.{" "}
+            {reviewSetting.enabled
+              ? "소유자는 운영자가 승인한 버전만 공개할 수 있습니다."
+              : "소유자는 올릴 때 유료 판매·광고 없음을 직접 확인한 버전을 승인 없이 공개합니다. 이 확인은 소유자의 자기 확인이며 플랫폼이 검증하지 않습니다."}
+          </p>
+          <p className="muted">
+            바꾼 설정은 그 뒤에 공개를 요청하는 버전부터 적용합니다. 이미 공개된
+            버전은 그대로 둡니다.
+          </p>
+          <form
+            key={String(reviewSetting.enabled)}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              void run(
+                () =>
+                  api("/operator/settings/game-version-review", "PUT", {
+                    enabled: !reviewSetting.enabled,
+                    reason: form.get("reason"),
+                  }),
+                reviewSetting.enabled
+                  ? "게임 버전 검수를 껐습니다."
+                  : "게임 버전 검수를 켰습니다.",
+              );
+            }}
+          >
+            <Field label="변경 사유">
+              <input name="reason" required minLength={3} maxLength={2000} />
+            </Field>
+            <button disabled={busy} type="submit">
+              {reviewSetting.enabled ? "검수 끄기" : "검수 켜기"}
+            </button>
+          </form>
+        </section>
+      )}
       {tab === "reviews" && (
         <section className="form-section" aria-labelledby="review-guide-title">
           <h2 id="review-guide-title">앱 버전 검수 기준</h2>

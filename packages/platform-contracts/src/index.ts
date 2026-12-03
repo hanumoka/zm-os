@@ -72,6 +72,24 @@ export const RIGHTS_TEXTS = {
 } as const;
 export type RightsTextVersion = keyof typeof RIGHTS_TEXTS;
 export const RIGHTS_TEXT_VERSION: RightsTextVersion = "game-rights-v1";
+/**
+ * Owner's self-confirmation that a game version has no paid sale, payment feature, ad SDK or ad
+ * monetization (DEC-0252, DEC-0237, DEC-0238). Required on upload while game version review is
+ * off; a version without it cannot be published by its owner. It is not a platform check.
+ * Same wording-version rule as RIGHTS_TEXTS.
+ */
+export const NO_PAYMENTS_OR_ADS_TEXTS = {
+  "game-no-payments-ads-v1":
+    "이 버전에는 유료 판매·결제 기능과 광고 SDK·광고 수익화가 없습니다",
+} as const;
+export type NoPaymentsOrAdsTextVersion = keyof typeof NO_PAYMENTS_OR_ADS_TEXTS;
+export const NO_PAYMENTS_OR_ADS_TEXT_VERSION: NoPaymentsOrAdsTextVersion =
+  "game-no-payments-ads-v1";
+/** Operator setting for per-version game review (DEC-0252). First release default: off. */
+export interface GameReviewSettingView {
+  enabled: boolean;
+  updatedAt: string | null;
+}
 /** Game metadata sent with each new version (DEC-0264). The ZIP's manifest.json is never read. */
 export const gameVersionInputSchema = z
   .object({
@@ -88,6 +106,11 @@ export const gameVersionInputSchema = z
     privacyNotice: z.string().trim().max(2000).default(""),
     /** Required on every new version; the server rejects anything but `true` (DEC-0265). */
     rightsConfirmed: z.literal(true),
+    /**
+     * DEC-0252 self-confirmation. The server requires `true` while review is off and records it
+     * whenever it is sent, so a version uploaded while review is on can still be self-published later.
+     */
+    noPaymentsOrAdsConfirmed: z.literal(true).optional(),
   })
   .strict()
   .superRefine((v, ctx) => {

@@ -31,6 +31,70 @@ export interface VersionRow {
   consent_hash: string;
   validation_status: string;
   review_status: string;
+  no_payments_ads_confirmed_by: string | null;
+  published_without_review_at: Date | null;
+}
+/**
+ * SQL condition (alias `v`) for a version that may serve the public: it passed the bundle check and
+ * was either approved by an operator or published by its owner while review was off (DEC-0252).
+ */
+export const RELEASED_VERSION_SQL =
+  "(v.validation_status='passed' AND (v.review_status='approved' OR v.published_without_review_at IS NOT NULL))";
+/** DEC-0252: operator setting; a missing row means the first-release default, off. */
+export async function gameReviewEnabled(db: PoolClient): Promise<boolean> {
+  const row = await one<{ value: unknown }>(
+    db,
+    "SELECT value FROM platform_settings WHERE key='game_version_review'",
+  );
+  return row?.value === true;
+}
+/**
+ * Checks that the owner may publish `versionId` now and records how it was cleared.
+ * Review on: operator approval (DEC-0180). Review off: the owner's upload-time confirmation of no
+ * paid sale/ads (DEC-0252 4). A version an operator rejected is not self-published either.
+ */
+export async function clearForPublication(
+  db: PoolClient,
+  appId: string,
+  versionId: string,
+  reviewOn: boolean,
+): Promise<void> {
+  const version = await one<VersionRow>(
+    db,
+    "SELECT * FROM versions WHERE id=$1 AND app_id=$2",
+    [versionId, appId],
+  );
+  if (reviewOn) {
+    ensure(
+      version?.validation_status === "passed" &&
+        version.review_status === "approved",
+      409,
+      "VERSION_NOT_APPROVED",
+    );
+    return;
+  }
+  ensure(
+    version?.validation_status === "passed",
+    409,
+    "VERSION_NOT_READY",
+    "파일 검사를 통과한 버전만 공개할 수 있습니다.",
+  );
+  ensure(
+    version.no_payments_ads_confirmed_by,
+    409,
+    "NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED",
+    "올릴 때 유료 판매·광고 없음을 확인한 버전만 공개할 수 있습니다. 확인과 함께 새 버전을 올려 주세요.",
+  );
+  ensure(
+    version.review_status !== "rejected",
+    409,
+    "VERSION_REJECTED",
+    "운영자가 반려한 버전은 공개할 수 없습니다.",
+  );
+  await db.query(
+    "UPDATE versions SET published_without_review_at=COALESCE(published_without_review_at,now()) WHERE id=$1",
+    [version.id],
+  );
 }
 export interface SessionRow {
   id: string;
@@ -86,7 +150,8 @@ export async function currentVersion(
   );
   ensure(
     version?.validation_status === "passed" &&
-      version.review_status === "approved",
+      (version.review_status === "approved" ||
+        version.published_without_review_at !== null),
     404,
     "RELEASE_NOT_READY",
   );
@@ -100,8 +165,7 @@ export async function store(
   appId?: string,
   appType = "",
 ): Promise<AppView[]> {
-  const available =
-    "(a.published AND a.availability='allowed' AND a.closure<>'closed' AND v.validation_status='passed' AND v.review_status='approved')";
+  const available = `(a.published AND a.availability='allowed' AND a.closure<>'closed' AND ${RELEASED_VERSION_SQL})`;
   const rows = (
     await db.query<{ id: string; app_type: AppType; manifest: AppManifest; available: boolean }>(
       `SELECT a.id,a.app_type,v.manifest,${available} AS available
@@ -111,7 +175,7 @@ export async function store(
        AND ($2='' OR v.manifest->>'category'=$2)
        AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM my_apps m WHERE m.app_id=a.id AND m.user_id=$3)
          OR (a.app_type='default' AND a.published AND a.closure<>'closed'
-             AND v.validation_status='passed' AND v.review_status='approved'
+             AND ${RELEASED_VERSION_SQL}
              AND NOT EXISTS(SELECT 1 FROM hidden_default_apps h WHERE h.app_id=a.id AND h.user_id=$3)))
        AND ($4::uuid IS NULL OR a.id=$4) AND ($5='' OR a.app_type=$5)
        ORDER BY CASE WHEN a.app_type='default' THEN 0 ELSE 1 END,v.manifest->>'name',a.id LIMIT 200`,
@@ -224,7 +288,13 @@ export async function preview(
   );
   ensure(version, 404, "VERSION_NOT_FOUND");
   const app = await requireApp(db, version.app_id);
-  ensure(a.operator || a.id === app.owner_id, 404, "VERSION_NOT_FOUND");
+  // DEC-0252 3: only the owner previews unpublished versions. Operators preview others' versions
+  // only while review is on, because reviewing needs it.
+  ensure(
+    a.id === app.owner_id || (a.operator && (await gameReviewEnabled(db))),
+    404,
+    "VERSION_NOT_FOUND",
+  );
   ensure(version.validation_status === "passed", 409, "VERSION_NOT_READY");
   ensure(
     app.availability !== "emergency_suspended" && app.closure !== "closed",

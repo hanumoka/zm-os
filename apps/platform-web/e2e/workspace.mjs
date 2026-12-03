@@ -80,7 +80,7 @@ try{
   const dist=await buildProject(join(root,'examples/local-notes')),files=await collectDirectory(dist);
   const manifest=JSON.parse(await readFile(join(dist,'manifest.json'),'utf8'));manifest.appId=app.id;manifest.name='작업공간 메모';
   files.find(f=>f.path==='manifest.json').data=Buffer.from(JSON.stringify(manifest));
-  const ticket=await owner.request('/developer/apps/'+app.id+'/version-uploads','POST',{name:manifest.name,description:manifest.description,category:manifest.category,permissions:manifest.permissions,apiOrigins:manifest.apiOrigins,privacyNotice:manifest.privacyNotice,rightsConfirmed:true});
+  const ticket=await owner.request('/developer/apps/'+app.id+'/version-uploads','POST',{name:manifest.name,description:manifest.description,category:manifest.category,permissions:manifest.permissions,apiOrigins:manifest.apiOrigins,privacyNotice:manifest.privacyNotice,rightsConfirmed:true,noPaymentsOrAdsConfirmed:true});
   const version=await owner.request('/developer/apps/'+app.id+'/version-uploads/'+ticket.uploadId,'PUT',await createZip(files),true);
   await until(async()=>(await owner.request('/developer/apps/'+app.id+'/versions')).find(v=>v.id===version.id)?.validationStatus==='passed');
   await owner.request('/developer/versions/'+version.id+'/submit','POST',{});

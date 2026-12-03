@@ -36,6 +36,16 @@ async function request(path, method='GET', data, expected=200, zip=false) {
   assert.equal(response.status(), expected, `${method} ${path}`);
   return response.json();
 }
+async function validated(appId, versionId) {
+  await assert.doesNotReject(async()=>{
+    for(let i=0;i<80;i++) {
+      const list = await request(`/developer/apps/${appId}/versions`);
+      if(list.find(item=>item.id===versionId)?.validationStatus==='passed')return;
+      await new Promise(done=>setTimeout(done,150));
+    }
+    throw new Error('worker 검사 대기 시간 초과');
+  });
+}
 async function reviews() {
   await page.reload();
   await page.getByRole('button', { name:'운영 관리', exact:true }).click();
@@ -60,6 +70,37 @@ try {
   await page.getByText('파일 자동 검사는 기능 검수를 대신하지 않습니다.',{exact:false}).waitFor();
   await page.screenshot({path:join(output,'review-guide.png'),fullPage:true});
   pass('운영자 화면에 제출 판 확인·첫 버전 제외 기능·개인 메모 구분·사유 기록 안내');
+  // DEC-0252: review starts off. The owner confirms no paid sale/ads on upload and publishes without approval.
+  step = 'review-off:owner-publish';
+  assert.equal((await request('/operator/settings/game-version-review')).enabled,false);
+  const draft = await request('/developer/apps','POST',{name:'검수 꺼짐 공개 표본'});
+  const draftInput = {description:'검수 꺼짐 상태에서 소유자가 직접 공개하는 표본입니다.',rightsConfirmed:true};
+  await request(`/developer/apps/${draft.id}/version-uploads`,'POST',draftInput,400);
+  const draftTicket = await request(`/developer/apps/${draft.id}/version-uploads`,'POST',{...draftInput,noPaymentsOrAdsConfirmed:true});
+  const draftVersion = await request(`/developer/apps/${draft.id}/version-uploads/${draftTicket.uploadId}`,'PUT',await createZip([{path:'index.html',data:Buffer.from('<!doctype html><html lang="ko"><meta charset="utf-8"><title>검수 꺼짐 공개 표본</title><h1>검수 꺼짐 공개 표본</h1></html>')}]),200,true);
+  await validated(draft.id, draftVersion.id);
+  await page.reload();
+  await page.getByRole('button', { name:'개발자 공간', exact:true }).click();
+  await page.locator('.app-selector button').filter({hasText:'검수 꺼짐 공개 표본'}).click();
+  await page.getByText('올릴 때 유료 판매·광고 없음을 직접 확인함',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'검수 요청',exact:true}).count(),0);
+  await page.getByRole('button',{name:'이 버전 공개',exact:true}).click();
+  await page.getByText('이 버전을 공개했습니다.',{exact:true}).waitFor();
+  await page.screenshot({path:join(output,'review-off-publish.png'),fullPage:true});
+  const draftApp = (await request('/developer/apps')).find(item=>item.id===draft.id);
+  assert.equal(draftApp.published,true);assert.equal(draftApp.currentVersionId,draftVersion.id);
+  assert.equal((await db.query('SELECT review_status FROM versions WHERE id=$1',[draftVersion.id])).rows[0].review_status,'not_submitted');
+  pass('검수 꺼짐: 유료 판매·광고 없음 확인 없는 업로드 거부·소유자가 개발자 화면에서 승인 없이 공개');
+  // The fixtures below exercise the review-on flow; the operator turns review on from the screen.
+  step = 'review-on:toggle';
+  await reviews();
+  await page.getByRole('textbox',{name:'변경 사유',exact:true}).fill('검수 표본 시험을 위해 켭니다.');
+  await page.getByRole('button',{name:'검수 켜기',exact:true}).click();
+  await page.getByText('게임 버전 검수를 켰습니다.',{exact:true}).waitFor();
+  assert.equal((await request('/operator/settings/game-version-review')).enabled,true);
+  const toggled = await db.query("SELECT detail FROM audit_events WHERE action='setting.game_version_review'");
+  assert.equal(toggled.rows.length,1);assert.equal(toggled.rows[0].detail.enabled,true);
+  pass('운영자 화면에서 게임 버전 검수 켜기·감사 기록');
   const fixtures = [
     {name:'광고·결제 표시 표본',content:'광고 수익화 및 유료 결제를 제공하는 앱으로 제출한 검수 연습용 표본입니다.',decision:'rejected',reason:'첫 버전에서 광고 수익화·유료 결제를 제외하므로 반려합니다.'},
     {name:'공개 댓글 표시 표본',content:'다른 사용자에게 공개되는 게시물과 댓글을 제공하는 앱으로 제출한 검수 연습용 표본입니다.',decision:'rejected',reason:'첫 버전에서 공개 게시물·댓글을 제외하므로 반려합니다.'},
@@ -76,14 +117,7 @@ try {
     ]);
     const ticket = await request(`/developer/apps/${app.id}/version-uploads`,'POST',{name:manifest.name,description:manifest.description,category:manifest.category,permissions:manifest.permissions,apiOrigins:manifest.apiOrigins,privacyNotice:manifest.privacyNotice,rightsConfirmed:true});
     const version = await request(`/developer/apps/${app.id}/version-uploads/${ticket.uploadId}`,'PUT',zip,200,true);
-    await assert.doesNotReject(async()=>{
-      for(let i=0;i<80;i++) {
-        const list = await request(`/developer/apps/${app.id}/versions`);
-        if(list.find(item=>item.id===version.id)?.validationStatus==='passed')return;
-        await new Promise(done=>setTimeout(done,150));
-      }
-      throw new Error('worker 검사 대기 시간 초과');
-    });
+    await validated(app.id, version.id);
     await request(`/developer/versions/${version.id}/submit`,'POST',{});
     step = `fixture-${index+1}:open-preview`;
     await reviews();
@@ -117,6 +151,7 @@ try {
     else await request(`/developer/apps/${app.id}/releases`,'POST',{versionId:version.id,revision:currentApp.revision});
     pass(`${fixture.name}: 미리보기 확인→${fixture.decision==='approved'?'승인 뒤 소유자 별도 공개':'사유 있는 반려·공개 거부'}`);
   }
+  await request('/operator/settings/game-version-review','PUT',{enabled:false,reason:'검수 표본 시험 뒤 기본값으로 복귀'});
   assert.deepEqual(errors,[]);completed=true;
 } catch(error) {
   failure = { step, navigationClosed: await page.getByText('앱이 다른 문서로 이동하여 실행을 종료했습니다.',{exact:true}).isVisible().catch(()=>false), frameCount: await page.locator('iframe').count().catch(()=>-1) };

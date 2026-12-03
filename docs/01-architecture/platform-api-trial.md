@@ -45,15 +45,18 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | POST /operator/developers/:userId/revoke | `{reason}` |
 | GET /developer/apps | 본인 앱 객체[] |
 | POST /developer/apps | `{name}` → `{id,...}` |
-| POST /developer/apps/:id/version-uploads | `{description, name?, category?, permissions?, apiOrigins?, privacyNotice?, rightsConfirmed:true}` → `{uploadId, expiresAt, limits}`. 본인 게임만. `rightsConfirmed`가 `true`가 아니면 400 `RIGHTS_CONFIRMATION_REQUIRED`. 업로드 번호는 1시간·1회용 |
+| POST /developer/apps/:id/version-uploads | `{description, name?, category?, permissions?, apiOrigins?, privacyNotice?, rightsConfirmed:true}` → `{uploadId, expiresAt, limits}`. 본인 게임만. `rightsConfirmed`가 `true`가 아니면 400 `RIGHTS_CONFIRMATION_REQUIRED`. `noPaymentsOrAdsConfirmed:true`(유료 판매·결제·광고 SDK·광고 수익화 없음 자기 확인, DEC-0252)는 검수가 꺼져 있으면 필수(없으면 400 `NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED`)이고 켜져 있으면 선택이다. 보내면 확인한 회원·시각·문구 판을 버전에 기록한다. 업로드 번호는 1시간·1회용 |
 | PUT /developer/apps/:id/version-uploads/:uploadId | application/zip 원문(스트리밍) → 버전 객체. 맨 위 `index.html`만 필수이며 `manifest.json`은 읽지 않는다. 버전 번호는 서버가 1, 2, 3… 순서로 붙인다. X-CSRF-Token 필수 |
 | POST /developer/apps/:id/versions | 410 `UPLOAD_FLOW_CHANGED`. 위 두 단계를 쓴다 |
 | GET /developer/apps/:id/versions | 버전 객체[] |
+| GET /developer/game-version-review | `{enabled,updatedAt}`. 로그인 회원이 현재 검수 설정을 확인한다 |
+| GET /operator/settings/game-version-review | `{enabled,updatedAt}`. 운영자 전용 |
+| PUT /operator/settings/game-version-review | `{enabled:boolean,reason}` → `{enabled,updatedAt}`. 운영자 전용, 감사 기록 `setting.game_version_review`. 바꾼 뒤의 공개 요청부터 적용 |
 | POST /developer/versions/:id/submit | 검증 통과한 판 제출 |
 | GET /operator/reviews | 검수 판 객체[] |
 | POST /operator/versions/:id/decisions | `{decision:'approved'|'changes_requested'|'rejected',reason}` |
-| POST /developer/apps/:id/releases | `{versionId,revision}`. 승인 판 공개, 권한 재확인 |
-| PUT /developer/apps/:id/publication | `{published:boolean,revision}` |
+| POST /developer/apps/:id/releases | `{versionId,revision}`. 검수 켜짐: 승인 판만(409 `VERSION_NOT_APPROVED`). 검수 꺼짐: 검사 통과·유료 판매·광고 없음 확인이 있는 판을 승인 없이 공개(없으면 409 `NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED`, 운영자가 반려한 판은 409 `VERSION_REJECTED`). 운영자 중지·종료 중이면 409 `PUBLICATION_BLOCKED` |
+| PUT /developer/apps/:id/publication | `{published:boolean,revision}`. 다시 공개는 새 공개 요청으로 보고 그때의 검수 설정을 적용한다 |
 | PUT /operator/apps/:id/availability | `{status:'allowed'|'normal_suspended'|'emergency_suspended',reason,revision}` |
 | GET /operator/apps | 앱 객체[] |
 | GET /operator/users | 사용자 최소 객체[] |
@@ -71,7 +74,7 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | POST /developer/apps/:id/credentials | 서버 자격 발급·회전. 응답을 한 번만 표시 |
 | POST /app-auth/exchange | 앱 자격 HTTP Basic + `{code,verifier}` → `{token,appUserId,expiresAt}` |
 | POST /app-auth/introspect | 앱 자격 HTTP Basic + `{token}` → `{active,appUserId?}` |
-| POST /preview-sessions | 소유자·운영자의 `{versionId,confirmed:true}` → `AppSessionView`와 `isPreview:true`. 별도 앱 사용자·로컬 저장 영역 |
+| POST /preview-sessions | 소유자(검수가 켜져 있으면 운영자도)의 `{versionId,confirmed:true}` → `AppSessionView`와 `isPreview:true`. 별도 앱 사용자·로컬 저장 영역 |
 | GET /versions/:id/bundle | 소유자·운영자만 원본 ZIP 다운로드 |
 | POST /auth/native/prepare | 현재 웹 세션·CSRF와 `{provider,intent:'link' 또는 'reauth',challenge}` → 단회 `startUrl` |
 | GET /auth/native/start | 단회 ticket 소비 → 원 계정에 결합된 OAuth 시작 |

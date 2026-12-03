@@ -143,3 +143,22 @@ ALTER TABLE version_uploads ADD COLUMN IF NOT EXISTS rights_text_version text;
 ALTER TABLE versions ADD COLUMN IF NOT EXISTS rights_confirmed_by uuid REFERENCES users(id);
 ALTER TABLE versions ADD COLUMN IF NOT EXISTS rights_confirmed_at timestamptz;
 ALTER TABLE versions ADD COLUMN IF NOT EXISTS rights_text_version text;
+
+-- DEC-0252 (zm-docs): per-version game review is an operator setting, off in the first release.
+-- Changes apply to publication requests made afterwards; every change is in audit_events.
+CREATE TABLE IF NOT EXISTS platform_settings (
+ key text PRIMARY KEY CHECK(key IN ('game_version_review')), value jsonb NOT NULL,
+ updated_by uuid REFERENCES users(id), updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO platform_settings(key,value) VALUES('game_version_review','false') ON CONFLICT(key) DO NOTHING;
+-- While review is off the owner confirms "no paid sale/payments, no ad SDK/ad monetization" on
+-- upload (owner's own statement, not a platform check). Kept like the rights confirmation.
+ALTER TABLE version_uploads ADD COLUMN IF NOT EXISTS no_payments_ads_confirmed_by uuid REFERENCES users(id);
+ALTER TABLE version_uploads ADD COLUMN IF NOT EXISTS no_payments_ads_confirmed_at timestamptz;
+ALTER TABLE version_uploads ADD COLUMN IF NOT EXISTS no_payments_ads_text_version text;
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS no_payments_ads_confirmed_by uuid REFERENCES users(id);
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS no_payments_ads_confirmed_at timestamptz;
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS no_payments_ads_text_version text;
+-- Set when the owner publishes a version while review is off. A version is releasable when it was
+-- approved by an operator or published this way; it stays public if review is turned on later.
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS published_without_review_at timestamptz;
