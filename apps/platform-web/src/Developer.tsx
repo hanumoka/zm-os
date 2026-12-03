@@ -97,13 +97,9 @@ export function Developer({
                     : "아직 개발자 자격이 없습니다."}
               </p>
               {profile.reason && <p>자격 안내: {profile.reason}</p>}
-              {profile.status === "revoked" && (
-                <p>
-                  신규 앱 등록·버전 제출·공개가 제한됩니다. 아래에서 다시 신청할
-                  수 있으며 재승인되어도 앱별 중지 상태는 자동 해제되지
-                  않습니다.
-                </p>
-              )}
+              <p>
+                게임 등록·버전 제출·공개에는 개발자 승인이 필요하지 않습니다.
+              </p>
             </FormSection>
           )}
           {!user.developer && (
@@ -171,39 +167,35 @@ export function Developer({
               </form>
             </FormSection>
           )}
-          {user.developer && (
-            <FormSection title="새 앱 등록">
-              <form
-                className="inline-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const form = e.currentTarget;
-                  const value = new FormData(form).get("name");
-                  void run(async () => {
-                    const app = await api<ManagedApp>(
-                      "/developer/apps",
-                      "POST",
-                      { name: value },
-                    );
-                    setSelectedId(app.id);
-                    form.reset();
-                  }, "앱을 등록했습니다. 이 앱 ID로 번들을 만들어 제출하세요.");
-                }}
-              >
-                <Field label="앱 이름">
-                  <input
-                    name="name"
-                    required
-                    maxLength={60}
-                    placeholder="예: 하루 기록"
-                  />
-                </Field>
-                <button type="submit" className="primary" disabled={busy}>
-                  앱 등록
-                </button>
-              </form>
-            </FormSection>
-          )}
+          <FormSection title="새 앱 등록">
+            <form
+              className="inline-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const value = new FormData(form).get("name");
+                void run(async () => {
+                  const app = await api<ManagedApp>("/developer/apps", "POST", {
+                    name: value,
+                  });
+                  setSelectedId(app.id);
+                  form.reset();
+                }, "앱을 등록했습니다. 이 앱 ID로 번들을 만들어 제출하세요.");
+              }}
+            >
+              <Field label="앱 이름">
+                <input
+                  name="name"
+                  required
+                  maxLength={60}
+                  placeholder="예: 하루 기록"
+                />
+              </Field>
+              <button type="submit" className="primary" disabled={busy}>
+                앱 등록
+              </button>
+            </form>
+          </FormSection>
           {apps.length > 0 && (
             <section className="managed-apps">
               <h2>내가 만든 앱</h2>
@@ -231,7 +223,6 @@ export function Developer({
             <ManagedAppEditor
               key={selected.id}
               app={selected}
-              canDevelop={user.developer}
               revision={revision}
               busy={busy}
               run={run}
@@ -325,14 +316,12 @@ export function Developer({
 }
 function ManagedAppEditor({
   app,
-  canDevelop,
   revision,
   busy,
   run,
   onLaunch,
 }: {
   app: ManagedApp;
-  canDevelop: boolean;
   revision: number;
   busy: boolean;
   run: RunAction;
@@ -403,7 +392,6 @@ function ManagedAppEditor({
         <button
           disabled={
             busy ||
-            (!canDevelop && !app.published) ||
             app.closed ||
             (!app.published && app.availability !== "allowed")
           }
@@ -444,13 +432,10 @@ function ManagedAppEditor({
             accept=".zip,application/zip"
             required
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            disabled={!canDevelop || app.closed}
+            disabled={app.closed}
           />
         </Field>
-        <button
-          disabled={busy || !file || !canDevelop || app.closed}
-          type="submit"
-        >
+        <button disabled={busy || !file || app.closed} type="submit">
           번들 업로드
         </button>
       </form>
@@ -478,7 +463,6 @@ function ManagedAppEditor({
                 <button
                   disabled={
                     busy ||
-                    !canDevelop ||
                     app.closed ||
                     version.validationStatus !== "passed" ||
                     ["in_review", "approved"].includes(version.reviewStatus)
@@ -501,7 +485,6 @@ function ManagedAppEditor({
                   className="primary"
                   disabled={
                     busy ||
-                    !canDevelop ||
                     app.closed ||
                     version.reviewStatus !== "approved" ||
                     app.availability !== "allowed"
@@ -534,7 +517,7 @@ function ManagedAppEditor({
           사용할 수 없습니다.
         </p>
         <button
-          disabled={busy || !canDevelop || app.closed}
+          disabled={busy || app.closed}
           onClick={() => {
             if (
               window.confirm(

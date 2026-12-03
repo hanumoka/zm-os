@@ -59,6 +59,16 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.equal((await alice.call('/developer/apps','POST',{name:'unauthorized'},{'x-csrf-token':'wrong'})).status,403);
       assert.equal((await guest.call('/test/login','POST',{subject:'owner',provider:'google',ageConfirmed:true},{origin:'null'})).status,403);
     });
+    await t.test('개발자 승인 없이 정상 회원이 본인 게임 등록·버전 제출 (DEC-0180)',async()=>{
+      assert.equal((await alice.ok<UserView>('/me')).developer,false);
+      assert.equal((await guest.call('/developer/apps','POST',{name:'방문자 등록'})).status,401);
+      const trial=await alice.ok<{id:string}>('/developer/apps','POST',{name:'승인 없는 등록'});
+      const version=await alice.ok<{id:string}>(`/developer/apps/${trial.id}/versions`,'POST',await bundle(trial.id));
+      assert.equal((await bob.call(`/developer/apps/${trial.id}/versions`,'POST',await bundle(trial.id,false,'1.0.1'))).status,403);
+      assert.ok(await workOnce(db,cfg));await alice.ok(`/developer/versions/${version.id}/submit`,'POST',{});
+      assert.equal((await bob.call(`/developer/versions/${version.id}/submit`,'POST',{})).status,403);
+      await alice.ok(`/developer/apps/${trial.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${trial.id}/closure-confirmations`,'POST',{reason:'참여 시험 정리'});
+    });
     await t.test('개발자 신청·사유·보완·재신청·승인',async()=>{
       const first=await alice.ok<{id:string}>('/developer/applications','POST',{displayName:'테스트 개발자',email:'developer@example.test',description:'개인 메모 앱'});
       assert.equal((await alice.call('/developer/applications','POST',{displayName:'중복',email:'developer@example.test',description:'중복 신청'})).status,409);
@@ -174,6 +184,7 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
     });
     await t.test('사용자 정지와 앱 소유자 정지 분리·이전 로그인 부활 방지',async()=>{
       await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'suspended',reason:'계정 정지 시험'});await bob.ok(`/app-sessions/${externalSession!.id}`);
+      assert.equal((await alice.call('/developer/apps','POST',{name:'정지 중 등록'})).status,403);
       assert.equal((await alice.call('/developer/apps')).status,403);await owner.ok(`/operator/users/${aliceUser.id}/availability`,'PUT',{status:'active',reason:'해제'});
       assert.equal((await alice.call('/developer/apps')).status,403);await alice.login('alice');await alice.ok('/developer/apps');
       await owner.ok(`/operator/users/${bobUser.id}/availability`,'PUT',{status:'suspended',reason:'사용자 정지'});assert.equal((await bob.call(`/app-sessions/${externalSession!.id}`)).status,403);
@@ -229,10 +240,12 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       const next=await bob.login('bob');assert.notEqual(next.id,bobUser.id);await consent(bob,external.id);const nextSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:external.id});assert.notEqual(nextSession.appUserId,externalSession.appUserId);
       assert.equal((await alice.ok<Array<{appUserId:string}>>('/developer/deletion-requests'))[0]!.appUserId,externalSession.appUserId);
     });
-    await t.test('승인 취소 후 공개 중단·종료 요청 허용, 새 개발·재공개 차단',async()=>{
-      await owner.ok(`/operator/developers/${aliceUser.id}/revoke`,'POST',{reason:'시험 취소'});assert.equal((await alice.call('/developer/apps','POST',{name:'불가'})).status,403);
+    await t.test('과거 승인 취소 기록은 게임 등록·재공개를 막지 않음·종료 요청 허용 (DEC-0180)',async()=>{
+      await owner.ok(`/operator/developers/${aliceUser.id}/revoke`,'POST',{reason:'시험 취소'});
+      const extra=await alice.ok<{id:string}>('/developer/apps','POST',{name:'취소 뒤 등록'});
       const list=await alice.ok<Array<{id:string;revision:number}>>('/developer/apps');const current=list.find(a=>a.id===external.id)!;
-      await alice.ok(`/developer/apps/${external.id}/publication`,'PUT',{published:false,revision:current.revision});assert.equal((await alice.call(`/developer/apps/${external.id}/publication`,'PUT',{published:true,revision:current.revision+1})).status,403);
+      await alice.ok(`/developer/apps/${external.id}/publication`,'PUT',{published:false,revision:current.revision});await alice.ok(`/developer/apps/${external.id}/publication`,'PUT',{published:true,revision:current.revision+1});
+      await alice.ok(`/developer/apps/${extra.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${extra.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
       await alice.ok(`/developer/apps/${external.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${external.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
       await alice.ok(`/developer/apps/${memo.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${memo.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
       const receipt=await alice.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});const result=await alice.ok<{status:string;lookupSecret?:string}>('/me/withdrawal','POST',{confirmed:true,receiptId:receipt.receiptId});assert.equal(result.status,'withdrawn');assert.equal(result.lookupSecret,undefined);

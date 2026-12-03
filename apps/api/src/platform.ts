@@ -915,7 +915,6 @@ export class Platform {
         )
       ).rows.map(camel);
     if (method === "POST" && path === "/developer/apps") {
-      ensure(a.developer, 403, "DEVELOPER_REQUIRED");
       const data = z
         .object({ name: z.string().trim().min(1).max(60) })
         .strict()
@@ -934,7 +933,7 @@ export class Platform {
       segments[1] === "apps" &&
       segments.length >= 4
     ) {
-      const app = await owned(db, at(2), a, false);
+      const app = await owned(db, at(2), a);
       if (segments[3] === "versions") {
         if (method === "GET")
           return (
@@ -944,7 +943,6 @@ export class Platform {
             )
           ).rows.map(camel);
         if (method === "POST") {
-          ensure(a.developer, 403, "DEVELOPER_REQUIRED");
           ensure(app.closure === "open", 409, "APP_CLOSING");
           ensure(
             Buffer.isBuffer(body) && body.length <= TEST_LIMITS.zipBytes,
@@ -999,7 +997,6 @@ export class Platform {
         }
       }
       if (method === "POST" && segments[3] === "releases") {
-        ensure(a.developer, 403, "DEVELOPER_REQUIRED");
         const data = z
           .object({ versionId: idSchema, revision: revisionSchema })
           .strict()
@@ -1059,7 +1056,6 @@ export class Platform {
           .parse(body);
         ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
         if (data.published) {
-          ensure(a.developer, 403, "DEVELOPER_REQUIRED");
           ensure(
             app.availability === "allowed" && app.closure === "open",
             409,
@@ -1084,7 +1080,6 @@ export class Platform {
         return { ok: true };
       }
       if (method === "POST" && segments[3] === "credentials") {
-        ensure(a.developer, 403, "DEVELOPER_REQUIRED");
         ensure(app.closure === "open", 409, "APP_CLOSING");
         const value = secret();
         await db.query(
@@ -1415,7 +1410,7 @@ export class Platform {
         [at(2)],
       );
       ensure(request, 404, "NOT_FOUND");
-      await owned(db, request.app_id, a, false);
+      await owned(db, request.app_id, a);
       await db.query(
         "UPDATE deletion_requests SET status=$1,note=$2 WHERE id=$3",
         [data.status, data.note, at(2)],

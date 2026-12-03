@@ -81,10 +81,12 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       await db.migrate();await db.migrate();
       assert.equal((await readWorkspace(bob,bobUser.id)).workspace.windows.length,1);
     });
-    await t.test('유효 CSRF의 미승인 사용자 등록 거부·연락 이메일 비공개',async()=>{
+    await t.test('승인 없는 회원의 게임 등록 허용(DEC-0180)·방문자 거부·연락 이메일 비공개',async()=>{
       assert.deepEqual(await alice.ok('/developer/profile'),{status:'none',reason:''});
-      assert.equal((await alice.call('/developer/apps','POST',{name:'승인 전 등록'})).status,403);
+      assert.equal((await guest.call('/developer/apps','POST',{name:'방문자 등록'})).status,401);
       assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM apps')).rows[0].n,0);
+      const early=await alice.ok<{id:string;ownerId:string}>('/developer/apps','POST',{name:'승인 전 등록'});
+      assert.equal(early.ownerId,aliceUser.id);assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM apps')).rows[0].n,1);
       const pending=await alice.ok<{id:string}>('/developer/applications','POST',{displayName:'웹 시험 개발자',email:'private-contact@example.test',description:'권한·동의 시험'});
       assert.equal((await guest.call('/developer/application')).status,401);
       assert.equal((await bob.call('/operator/developer-applications')).status,403);
@@ -229,18 +231,19 @@ test('웹 인수 조건의 권한·동의 이력·공개·재승인 경계 (모�
       assert.equal((await alice.call(`/developer/apps/${app.id}/publication`,'PUT',{published:true,revision:(await state()).revision})).status,409);
       assert.equal((await state()).availability,'emergency_suspended');await availability('allowed');
     });
-    await t.test('승인 취소 사유·기존 앱 유지·재신청 중 제한·재승인과 앱 중지는 독립',async()=>{
+    await t.test('승인 취소 사유·기존 앱 유지·취소 뒤에도 등록·제출·재공개 허용(DEC-0180)·재승인과 앱 중지는 독립',async()=>{
       running=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:app.id});
       const draft=await upload(app.id,'4.0.0',undefined,'미이용 새 버전 이름');
       await owner.ok(`/operator/developers/${aliceUser.id}/revoke`,'POST',{reason:'연락 정보 보완'});
       assert.deepEqual(await alice.ok<DeveloperProfileView>('/developer/profile'),{status:'revoked',reason:'연락 정보 보완'});
       assert.equal((await alice.ok<UserView>('/me')).developer,false);assert.equal((await state()).published,true);
       await bob.ok(`/app-sessions/${running.id}`);await bob.ok('/app-sessions','POST',{appId:app.id});
-      assert.equal((await alice.call('/developer/apps','POST',{name:'취소 뒤 등록'})).status,403);
-      assert.equal((await alice.call(`/developer/apps/${app.id}/versions`,'POST',await bundle(app.id,'5.0.0'))).status,403);
-      assert.equal((await alice.call(`/developer/versions/${draft}/submit`,'POST',{})).status,403);
+      await alice.ok('/developer/apps','POST',{name:'취소 뒤 등록'});
+      await upload(app.id,'5.0.0');
+      await alice.ok(`/developer/versions/${draft}/submit`,'POST',{});
       await alice.ok(`/developer/apps/${other.id}/publication`,'PUT',{published:false,revision:(await state(other.id)).revision});
-      assert.equal((await alice.call(`/developer/apps/${other.id}/publication`,'PUT',{published:true,revision:(await state(other.id)).revision})).status,403);
+      await alice.ok(`/developer/apps/${other.id}/publication`,'PUT',{published:true,revision:(await state(other.id)).revision});
+      await alice.ok(`/developer/apps/${other.id}/publication`,'PUT',{published:false,revision:(await state(other.id)).revision});
       await availability('normal_suspended');
       const application=await alice.ok<{id:string}>('/developer/applications','POST',{displayName:'웹 시험 개발자',email:'new-contact@example.test',description:'연락 정보 수정'});
       assert.equal((await alice.ok<DeveloperProfileView>('/developer/profile')).status,'revoked');
