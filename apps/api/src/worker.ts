@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readGameBundle } from "@zm/cli";
 import { Database, one, audit } from "./db.js";
 import type { Config } from "./config.js";
+import { cleanDeletedGameFiles } from "./game-files.js";
 
 async function fileHash(file: string): Promise<string> {
   const digest = createHash("sha256");
@@ -58,13 +59,13 @@ export async function workOnce(db: Database, cfg: Config): Promise<boolean> {
         limits: cfg.gameLimits,
         outputDirectory: directory,
       });
-      await db.transaction(async (tx) => {
+      const current = await db.transaction(async (tx) => {
         const owned = await one(
           tx,
           "SELECT 1 FROM bundle_jobs WHERE id=$1 AND revision=$2 AND status='running' AND lease_until>now()",
           [job.id, job.revision],
         );
-        if (!owned) return;
+        if (!owned) return false;
         await tx.query(
           "UPDATE bundle_jobs SET status='completed',lease_until=NULL WHERE id=$1",
           [job.id],
@@ -77,7 +78,10 @@ export async function workOnce(db: Database, cfg: Config): Promise<boolean> {
           hash: job.hash,
           revision: job.revision,
         });
+        return true;
       });
+      // A lost lease or a deleted game (DEC-0258) leaves this output unused; do not keep it.
+      if (!current) await rm(directory, { recursive: true, force: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : "번들 검사 실패";
       await db.transaction(async (tx) => {
@@ -94,6 +98,7 @@ export async function workOnce(db: Database, cfg: Config): Promise<boolean> {
     }
     return true;
   }
+  if (await cleanDeletedGameFiles(db, cfg)) return true;
   return db.transaction(async (tx) => {
     const withdrawal = await one<{ id: string; user_id: string }>(
       tx,

@@ -24,6 +24,7 @@ import { readWorkspace, writeWorkspace } from "./workspace.js";
 import { EmailAuth, isEmailRoute } from "./email-auth.js";
 import { mailboxUrl } from "./mail.js";
 import { cloudRequest, clearCloud } from "./cloud.js";
+import { queueDeletedGameFiles } from "./game-files.js";
 import type { Config } from "./config.js";
 import {
   ApiError,
@@ -914,7 +915,7 @@ export class Platform {
       }>(
         `SELECT c.app_id,COALESCE(v.manifest->>'name',app.name) AS name,c.revoked_at,
           COALESCE(app.published AND app.availability='allowed' AND app.closure<>'closed'
-            AND ${RELEASED_VERSION_SQL},false) AS available
+            AND app.deleted_at IS NULL AND ${RELEASED_VERSION_SQL},false) AS available
           FROM consents c JOIN apps app ON app.id=c.app_id
           LEFT JOIN versions v ON v.id=app.current_version_id
           WHERE c.user_id=$1 ORDER BY name,c.app_id`,
@@ -1188,9 +1189,15 @@ export class Platform {
       return { ok: true };
     }
     if (method === "GET" && path === "/developer/apps")
+      // Deleted games leave the owner's list (DEC-0258). A stopped game carries the operator's
+      // reason, which only the owner and operators see (DEC-0255 2-3).
       return (
         await db.query(
-          "SELECT *,closure='requested' AS closure_requested,closure='closed' AS closed FROM apps WHERE owner_id=$1 ORDER BY name",
+          `SELECT apps.*,closure='requested' AS closure_requested,closure='closed' AS closed,
+            CASE WHEN availability<>'allowed' THEN (SELECT e.detail->>'reason' FROM audit_events e
+              WHERE e.action='app.availability' AND e.target_id=apps.id::text
+              ORDER BY e.created_at DESC,e.id DESC LIMIT 1) END AS stop_reason
+           FROM apps WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY name`,
           [a.id],
         )
       ).rows.map(camel);
@@ -1226,6 +1233,83 @@ export class Platform {
       ]);
       await audit(db, a.id, "app.created", id);
       return camel((await one(db, "SELECT * FROM apps WHERE id=$1", [id]))!);
+    }
+    if (
+      method === "DELETE" &&
+      segments[0] === "developer" &&
+      segments[1] === "apps" &&
+      segments.length === 3
+    ) {
+      // DEC-0258: the owner deletes a public, owner-stopped or operator-stopped game at once after
+      // confirming on screen. No waiting period and no restore.
+      const data = z
+        .object({ confirmed: z.literal(true), revision: revisionSchema })
+        .strict()
+        .parse(body);
+      const app = await owned(db, at(2), a);
+      ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
+      await db.query(
+        "UPDATE apps SET deleted_at=now(),published=false,revision=revision+1 WHERE id=$1",
+        [app.id],
+      );
+      // 4) No new launches, and issued run grants end now: open play screens close at their next check.
+      const sessions = await db.query(
+        "UPDATE app_sessions SET status='revoked' WHERE app_id=$1 AND status='active'",
+        [app.id],
+      );
+      await db.query(
+        "DELETE FROM app_tokens WHERE session_id IN(SELECT id FROM app_sessions WHERE app_id=$1)",
+        [app.id],
+      );
+      await db.query(
+        "DELETE FROM auth_codes WHERE session_id IN(SELECT id FROM app_sessions WHERE app_id=$1)",
+        [app.id],
+      );
+      await db.query("DELETE FROM version_uploads WHERE app_id=$1", [app.id]);
+      // 5-6) Bundle file cleanup of every version starts without waiting; nothing else is removed.
+      const versions = await queueDeletedGameFiles(db, app.id);
+      await audit(db, a.id, "app.deleted", app.id, {
+        published: app.published,
+        availability: app.availability,
+        revokedSessions: sessions.rowCount ?? 0,
+        versions,
+      });
+      return { ok: true };
+    }
+    if (
+      method === "PUT" &&
+      segments[0] === "developer" &&
+      segments[1] === "apps" &&
+      segments[3] === "info" &&
+      segments.length === 4
+    ) {
+      // DEC-0259 1·3: the owner edits the game name and description in any state but deleted.
+      // The name and description are game-wide, so every version shows the edit; files, permissions
+      // and the consent fingerprint do not change. While unpublished or stopped the game is hidden,
+      // so the edit is not public until that ends (DEC-0259 4).
+      const data = z
+        .object({
+          name: z.string().trim().min(1).max(60),
+          description: z.string().trim().min(1).max(2000),
+          revision: revisionSchema,
+        })
+        .strict()
+        .parse(body);
+      const app = await owned(db, at(2), a);
+      ensure(app.closure === "open", 409, "APP_CLOSING");
+      ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
+      await db.query("UPDATE apps SET name=$1,revision=revision+1 WHERE id=$2", [
+        data.name,
+        app.id,
+      ]);
+      await db.query(
+        "UPDATE versions SET manifest=jsonb_set(jsonb_set(manifest,'{name}',to_jsonb($1::text)),'{description}',to_jsonb($2::text)) WHERE app_id=$3",
+        [data.name, data.description, app.id],
+      );
+      await audit(db, a.id, "app.info_edited", app.id, {
+        previousName: app.name,
+      });
+      return { ok: true };
     }
     if (
       segments[0] === "developer" &&
@@ -1359,29 +1443,36 @@ export class Platform {
         return { ok: true };
       }
       if (method === "PUT" && segments[3] === "publication") {
+        // DEC-0257: the owner stops publication (running plays continue, no new launches) and
+        // publishes again. DEC-0259 2: publishing again may pick a version; the default is the
+        // version that was public when publication stopped.
         const data = z
-          .object({ published: z.boolean(), revision: revisionSchema })
+          .object({ published: z.boolean(), revision: revisionSchema, versionId: idSchema.optional() })
           .strict()
           .parse(body);
         ensure(app.revision === data.revision, 409, "REVISION_CONFLICT");
+        ensure(data.published || !data.versionId, 400, "VERSION_NOT_EXPECTED");
         const reviewOn = await gameReviewEnabled(db);
+        let versionId = app.current_version_id;
         if (data.published) {
+          // DEC-0257 7: an operator stop refuses the owner's request to publish again.
           ensure(
             app.availability === "allowed" && app.closure === "open",
             409,
             "PUBLICATION_BLOCKED",
           );
-          // Publishing again is a new publication request: the current review mode applies.
-          const current = await currentVersion(db, app);
-          await clearForPublication(db, app.id, current.id, reviewOn);
+          // Publishing again is a new publication request: the current review mode and the
+          // version's upload confirmations are checked again before anything becomes public.
+          versionId = data.versionId ?? (await currentVersion(db, app)).id;
+          await clearForPublication(db, app.id, versionId, reviewOn);
         }
         await db.query(
-          "UPDATE apps SET published=$1,published_at=CASE WHEN $1 AND NOT published THEN now() ELSE published_at END,revision=revision+1 WHERE id=$2",
-          [data.published, app.id],
+          "UPDATE apps SET published=$1,current_version_id=$3,published_at=CASE WHEN $1 AND NOT published THEN now() ELSE published_at END,revision=revision+1 WHERE id=$2",
+          [data.published, app.id, versionId],
         );
         await audit(db, a.id, "app.publication", app.id, {
           ...data,
-          ...(data.published ? { review: reviewOn ? "on" : "off" } : {}),
+          ...(data.published ? { versionId, review: reviewOn ? "on" : "off" } : {}),
         });
         return { ok: true };
       }
@@ -1664,7 +1755,7 @@ export class Platform {
       );
       const app = await one(
         db,
-        "SELECT 1 FROM apps WHERE owner_id=$1 AND closure<>'closed'",
+        "SELECT 1 FROM apps WHERE owner_id=$1 AND closure<>'closed' AND deleted_at IS NULL",
         [a.id],
       );
       if (app) return { status: "owner_closure_required" };
@@ -1725,7 +1816,12 @@ export class Platform {
         [at(2)],
       );
       ensure(request, 404, "NOT_FOUND");
-      await owned(db, request.app_id, a);
+      // Reporting external deletion stays possible after the owner deleted the game itself.
+      ensure(
+        await one(db, "SELECT 1 FROM apps WHERE id=$1 AND owner_id=$2", [request.app_id, a.id]),
+        403,
+        "OWNER_REQUIRED",
+      );
       await db.query(
         "UPDATE deletion_requests SET status=$1,note=$2 WHERE id=$3",
         [data.status, data.note, at(2)],
