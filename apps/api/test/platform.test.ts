@@ -252,6 +252,47 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.deepEqual(settingAudit.map(row=>[row.actor_id,row.detail.enabled,row.detail.previous]),[[ownerUser.id,false,true],[ownerUser.id,true,false]]);
       await alice.ok(`/developer/apps/${game.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${game.id}/closure-confirmations`,'POST',{reason:'검수 꺼짐 시험 정리'});
     });
+    await t.test('공개 게임 목록·소개: 비회원 열람·이름 검색·최근 공개순·공개 필드만·이용할 수 없는 게임은 한 가지 답 (DEC-0234·0269·0254)',async()=>{
+      // Fixtures: two member games published one after the other while review is off.
+      const make=async(name:string):Promise<{id:string;version:string}>=>{
+        const game=await alice.ok<{id:string}>('/developer/apps','POST',{name});
+        const version=await upload(alice,game.id,{...gameInput(),name,description:'설명 속 낱말 zzdesc'});assert.ok(await workOnce(db,cfg));
+        return {id:game.id,version:version.id};
+      };
+      const revision=async(id:string):Promise<number>=>(await db.pool.query<{revision:number}>('SELECT revision FROM apps WHERE id=$1',[id])).rows[0]!.revision;
+      const older=await make('목록 시험 가'),newer=await make('목록 시험 나');
+      const unavailableBody=async(id:string):Promise<Record<string,unknown>>=>{const result=await guest.call(`/games/${id}`);assert.equal(result.status,404,id);return result.data;};
+      const hidden=await unavailableBody(older.id);assert.deepEqual(hidden,{code:'GAME_UNAVAILABLE',message:'이용할 수 없는 게임입니다.'});
+      await alice.ok(`/developer/apps/${older.id}/releases`,'POST',{versionId:older.version,revision:await revision(older.id)});
+      await alice.ok(`/developer/apps/${newer.id}/releases`,'POST',{versionId:newer.version,revision:await revision(newer.id)});
+      type Summary={id:string;name:string;version:string;publishedAt:string};
+      const listed=async(q=''):Promise<string[]>=>(await guest.ok<Summary[]>(`/games?${new URLSearchParams({q})}`)).map(item=>item.id).filter(id=>[older.id,newer.id].includes(id));
+      // 1) Non-members read the list; newest publication first; only public fields.
+      assert.deepEqual(await listed(),[newer.id,older.id]);
+      const all=await guest.ok<Summary[]>('/games');
+      for(const item of all)assert.deepEqual(Object.keys(item).sort(),['id','name','publishedAt','version']);
+      const page=await guest.ok<Record<string,unknown>>(`/games/${older.id}`);
+      assert.deepEqual(Object.keys(page).sort(),['description','id','name','publishedAt','version']);
+      assert.equal(page.name,'목록 시험 가');assert.equal(page.version,'1');assert.equal(page.description,'설명 속 낱말 zzdesc');
+      // 2) Name search only: a word that is only in the description finds nothing.
+      assert.deepEqual(await listed('시험 가'),[older.id]);assert.deepEqual(await listed('목록 시험'),[newer.id,older.id]);assert.deepEqual(await listed('zzdesc'),[]);
+      // 3) A new version keeps the publication time; publishing again after a stop moves the game to the top.
+      const second=await upload(alice,older.id,{...gameInput(),name:'목록 시험 가'});assert.ok(await workOnce(db,cfg));
+      await alice.ok(`/developer/apps/${older.id}/releases`,'POST',{versionId:second.id,revision:await revision(older.id)});
+      assert.deepEqual(await listed(),[newer.id,older.id]);assert.equal((await guest.ok<Summary>(`/games/${older.id}`)).version,'2');
+      await alice.ok(`/developer/apps/${older.id}/publication`,'PUT',{published:false,revision:await revision(older.id)});
+      assert.deepEqual(await listed(),[newer.id]);assert.deepEqual(await unavailableBody(older.id),hidden);
+      await alice.ok(`/developer/apps/${older.id}/publication`,'PUT',{published:true,revision:await revision(older.id)});
+      assert.deepEqual(await listed(),[older.id,newer.id]);
+      // 4) Operator stop, missing, malformed and closed games all get the same answer and stay out of the list.
+      await owner.ok(`/operator/apps/${newer.id}/availability`,'PUT',{status:'normal_suspended',reason:'목록 숨김 확인',revision:await revision(newer.id)});
+      assert.deepEqual(await listed(),[older.id]);assert.deepEqual(await listed('목록 시험 나'),[]);
+      for(const id of [newer.id,'00000000-0000-4000-8000-000000000000','not-a-game'])assert.deepEqual(await unavailableBody(id),hidden);
+      // 5) Reading the page grants nothing: a non-member cannot start a play.
+      assert.equal((await guest.call('/app-sessions','POST',{appId:older.id})).status,401);
+      for(const id of [older.id,newer.id]){await alice.ok(`/developer/apps/${id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${id}/closure-confirmations`,'POST',{reason:'목록 시험 정리'});}
+      assert.deepEqual(await listed(),[]);assert.deepEqual(await unavailableBody(older.id),hidden);
+    });
     await t.test('파일 기록 뒤 DB INSERT 실패 시 업로드 원문과 행을 함께 정리',async()=>{
       const before=(await readdir(join(files,'uploads'))).sort();
       await db.pool.query("CREATE FUNCTION reject_trial_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.manifest->>'description'='DB 실패 주입' THEN PERFORM pg_sleep(1); RAISE EXCEPTION 'injected version insert failure'; END IF; RETURN NEW; END $$");

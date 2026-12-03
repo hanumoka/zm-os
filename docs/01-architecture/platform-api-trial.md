@@ -26,6 +26,8 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | POST /me/email/password | `{password,newPassword}` → `{ok:true}`. 모든 기존 세션 철회 |
 | GET /store/apps?q=&category=&appType= | AppView[]. appType은 default/developer, 카테고리와 교집합 |
 | GET /store/apps/:id | AppView |
+| GET /games?q= | 로그인 없이 `PublicGameSummary[]`(`id,name,version,publishedAt`). 공개 중인 회원 게임만, 게임 이름으로만 검색, 최근 공개순(zm-docs DEC-0234·DEC-0269) |
+| GET /games/:id | 로그인 없이 `PublicGameView`(요약 + `description`). 없는·공개 전·공개 중단·운영자 중지·종료·형식이 틀린 ID는 모두 404 `GAME_UNAVAILABLE` 「이용할 수 없는 게임입니다.」만 준다(DEC-0254) |
 | GET /me/apps?q=&category=&appType= | AppView[]. 명시적 추가 + 숨기지 않은 기본앱 |
 | PUT /operator/apps/:id/app-type | 운영자만 {appType,reason,revision} → {ok:true}. 소유권·데이터 유지 |
 | PUT 또는 DELETE /me/apps/:id | `{}` → `{ok:true}`. 기본앱은 다시 표시/숨김, 개발자 앱은 추가/제거. 데이터·동의 유지 |
@@ -56,7 +58,7 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | GET /operator/reviews | 검수 판 객체[] |
 | POST /operator/versions/:id/decisions | `{decision:'approved'|'changes_requested'|'rejected',reason}` |
 | POST /developer/apps/:id/releases | `{versionId,revision}`. 검수 켜짐: 승인 판만(409 `VERSION_NOT_APPROVED`). 검수 꺼짐: 검사 통과·유료 판매·광고 없음 확인이 있는 판을 승인 없이 공개(없으면 409 `NO_PAYMENTS_OR_ADS_CONFIRMATION_REQUIRED`, 운영자가 반려한 판은 409 `VERSION_REJECTED`). 운영자 중지·종료 중이면 409 `PUBLICATION_BLOCKED` |
-| PUT /developer/apps/:id/publication | `{published:boolean,revision}`. 다시 공개는 새 공개 요청으로 보고 그때의 검수 설정을 적용한다 |
+| PUT /developer/apps/:id/publication | `{published:boolean,revision}`. 다시 공개는 새 공개 요청으로 보고 그때의 검수 설정을 적용한다. 공개되는 순간(`published_at`)을 기록해 목록 순서로 쓴다. 이미 공개 중인 게임의 새 버전 공개는 이 시각을 바꾸지 않는다 |
 | PUT /operator/apps/:id/availability | `{status:'allowed'|'normal_suspended'|'emergency_suspended',reason,revision}` |
 | GET /operator/apps | 앱 객체[] |
 | GET /operator/users | 사용자 최소 객체[] |

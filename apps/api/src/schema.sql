@@ -162,3 +162,13 @@ ALTER TABLE versions ADD COLUMN IF NOT EXISTS no_payments_ads_text_version text;
 -- Set when the owner publishes a version while review is off. A version is releasable when it was
 -- approved by an operator or published this way; it stays public if review is turned on later.
 ALTER TABLE versions ADD COLUMN IF NOT EXISTS published_without_review_at timestamptz;
+
+-- DEC-0269 (zm-docs): the public game list shows the most recently published games first. Set when a
+-- game becomes public (first release, or publishing again after the owner stopped it); releasing a
+-- new version of an already public game keeps it. Existing public games take their last
+-- publication event, so the order is stable after this migration.
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS published_at timestamptz;
+UPDATE apps a SET published_at=COALESCE((SELECT max(e.created_at) FROM audit_events e
+ WHERE e.target_id=a.id::text AND e.action IN ('app.released','app.publication')),now())
+ WHERE a.published AND a.published_at IS NULL;
+CREATE INDEX IF NOT EXISTS apps_published_at ON apps(published_at DESC) WHERE published;

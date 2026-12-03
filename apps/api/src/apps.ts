@@ -6,6 +6,8 @@ import type {
   AppSessionView,
   AppView,
   AppType,
+  PublicGameSummary,
+  PublicGameView,
 } from "@zm/platform-contracts";
 import { z } from "zod";
 import { audit, one } from "./db.js";
@@ -195,6 +197,58 @@ export async function store(
       ? { unavailableReason: "현재 새 실행을 할 수 없는 앱입니다." }
       : {}),
   }));
+}
+/** A game the public may see: a published, not stopped, not closed member game with a released version. */
+const PUBLIC_GAME_SQL = `(a.app_type='developer' AND a.published AND a.availability='allowed' AND a.closure<>'closed' AND ${RELEASED_VERSION_SQL})`;
+const GAME_UNAVAILABLE = "이용할 수 없는 게임입니다.";
+interface PublicGameRow {
+  id: string;
+  manifest: AppManifest;
+  published_at: Date | null;
+}
+function publicSummary(row: PublicGameRow): PublicGameSummary {
+  return {
+    id: row.id,
+    name: row.manifest.name,
+    version: row.manifest.version,
+    publishedAt: (row.published_at ?? new Date(0)).toISOString(),
+  };
+}
+/**
+ * Public game list (DEC-0234, DEC-0269): searched by game name only, newest publication first,
+ * no category or sort option. Stopped, unpublished and closed games never appear (DEC-0254).
+ */
+export async function publicGames(
+  db: PoolClient,
+  q: string,
+): Promise<PublicGameSummary[]> {
+  const rows = await db.query<PublicGameRow>(
+    `SELECT a.id,v.manifest,a.published_at FROM apps a JOIN versions v ON v.id=a.current_version_id
+     WHERE ${PUBLIC_GAME_SQL} AND ($1='' OR strpos(lower(v.manifest->>'name'),lower($1))>0)
+     ORDER BY a.published_at DESC NULLS LAST,a.id LIMIT 200`,
+    [q.trim().slice(0, 100)],
+  );
+  return rows.rows.map(publicSummary);
+}
+/**
+ * Public game page. Missing, malformed, unpublished, stopped and closed games all get the same
+ * answer, so the response never tells which one it was (DEC-0254 2-3).
+ */
+export async function publicGame(
+  db: PoolClient,
+  id: string,
+): Promise<PublicGameView> {
+  const parsed = z.string().uuid().safeParse(id);
+  const row = parsed.success
+    ? await one<PublicGameRow>(
+        db,
+        `SELECT a.id,v.manifest,a.published_at FROM apps a JOIN versions v ON v.id=a.current_version_id
+         WHERE a.id=$1 AND ${PUBLIC_GAME_SQL}`,
+        [parsed.data],
+      )
+    : undefined;
+  ensure(row, 404, "GAME_UNAVAILABLE", GAME_UNAVAILABLE);
+  return { ...publicSummary(row), description: row.manifest.description };
 }
 export async function validSession(
   db: PoolClient,
