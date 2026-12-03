@@ -81,6 +81,15 @@ function openStream(zip: yauzl.ZipFile, entry: yauzl.Entry): Promise<Readable> {
   });
 }
 function isDirectory(entry: yauzl.Entry): boolean { return entry.fileName.endsWith('/'); }
+/**
+ * macOS Finder adds `__MACOSX/` (resource forks) and `.DS_Store` to every ZIP it makes.
+ * They are never part of a game, so both passes skip them instead of rejecting the bundle
+ * (zm-docs DEC-0275). Skipped entries are not decompressed, counted or extracted.
+ * Every other hidden file is still rejected by `validatePath`.
+ */
+export function isMacZipMetadata(name: string): boolean {
+  return name === '__MACOSX/' || name.startsWith('__MACOSX/') || name === '.DS_Store' || name.endsWith('/.DS_Store');
+}
 
 /**
  * Pass 1: the central directory only. Paths, types, duplicates, counts and declared sizes are
@@ -91,6 +100,7 @@ async function checkDirectory(zip: yauzl.ZipFile, limits: GameBundleLimits, sign
   let files = 0, directories = 0, declared = 0;
   await walk(zip, signal, async entry => {
     const name = entry.fileName;
+    if (isMacZipMetadata(name)) return;
     if (name.length > limits.pathLength) throw limitError('pathLength', limits, name);
     if (isDirectory(entry)) {
       if (++directories > limits.files) throw limitError('files', limits);
@@ -125,7 +135,7 @@ async function readContents(zip: yauzl.ZipFile, options: GameBundleOptions, sign
   const result: GameBundleFile[] = [];
   let total = 0;
   await walk(zip, signal, async entry => {
-    if (isDirectory(entry)) return;
+    if (isDirectory(entry) || isMacZipMetadata(entry.fileName)) return;
     const name = entry.fileName;
     const scan = SECRET_SCANNED_EXTENSIONS.has(path.posix.extname(name).toLowerCase());
     let bytes = 0, tail = '';
