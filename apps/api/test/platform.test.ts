@@ -701,7 +701,6 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
     let lookupSecret='';
     await t.test('탈퇴·외부 삭제 처리·조회 전용 자격·새 계정 격리',async()=>{
       const ownerReceipt=await alice.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});
-      const ownerWithdrawal=await alice.ok<{status:string}>('/me/withdrawal','POST',{confirmed:true,receiptId:ownerReceipt.receiptId});assert.equal(ownerWithdrawal.status,'owner_closure_required');
       externalSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:external.id});
       assert.equal((await bob.call('/me/withdrawal','POST',{confirmed:true,receiptId:ownerReceipt.receiptId})).status,409);
       const receipt=await bob.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});lookupSecret=receipt.lookupSecret;
@@ -723,7 +722,9 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       await alice.ok(`/developer/apps/${extra.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${extra.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
       await alice.ok(`/developer/apps/${external.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${external.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
       await alice.ok(`/developer/apps/${memo.id}/closure-requests`,'POST',{});await owner.ok(`/operator/apps/${memo.id}/closure-confirmations`,'POST',{reason:'소유자 요청 확인'});
-      const receipt=await alice.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});const result=await alice.ok<{status:string;lookupSecret?:string}>('/me/withdrawal','POST',{confirmed:true,receiptId:receipt.receiptId});assert.equal(result.status,'withdrawn');assert.equal(result.lookupSecret,undefined);
+      const receipt=await alice.ok<{receiptId:string;lookupSecret:string}>('/me/withdrawal/prepare','POST',{});const result=await alice.ok<{status:string;lookupSecret?:string;deletedGames:number}>('/me/withdrawal','POST',{confirmed:true,receiptId:receipt.receiptId});assert.equal(result.status,'withdrawn');assert.equal(result.lookupSecret,undefined);
+      // DEC-0272 2: games closed under the old rule are deleted with the withdrawal as well.
+      assert.ok(result.deletedGames>0);assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM apps WHERE owner_id=$1 AND deleted_at IS NULL',[aliceUser.id])).rows[0]?.n,0);
       const deletionIds=(await db.pool.query<{app_user_id:string}>('SELECT d.app_user_id FROM deletion_requests d JOIN withdrawals w ON w.id=d.withdrawal_id WHERE w.user_id=$1 AND d.app_id=$2',[aliceUser.id,external.id])).rows.map(r=>r.app_user_id).sort();assert.deepEqual(deletionIds,[externalLiveUserId,externalPreviewUserId].sort());
     });
     await t.test('만료된 삭제 조회 자격·소진된 worker lease 처리',async()=>{

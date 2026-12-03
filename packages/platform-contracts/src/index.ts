@@ -176,6 +176,13 @@ export interface UserView {
   /** Public creator name (DEC-0280); null until the member registers a first game. */
   creatorName: string | null;
 }
+/**
+ * `GET /me/withdrawal`: what the withdrawal confirmation screen shows (DEC-0272 4). Withdrawal
+ * deletes every game of the member, public or not; the count is sent back on confirmation.
+ */
+export interface WithdrawalPreview {
+  gamesToDelete: number;
+}
 /** DEC-0280 6: the implementation sets the length cap. Counted in Unicode code points. */
 export const CREATOR_NAME_MAX = 40;
 /**
