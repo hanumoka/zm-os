@@ -154,6 +154,9 @@ const createApp = async (suffix, category) => {
   await page
     .getByRole("textbox", { name: "앱 이름", exact: true })
     .fill(appName);
+  // DEC-0280: the first app registration asks for the public creator name.
+  const creatorName = page.getByRole("textbox", { name: "제작자 이름", exact: true });
+  if (await creatorName.count()) await creatorName.fill("시험 제작자");
   await nav(page, "앱 등록");
   await success(
     page,

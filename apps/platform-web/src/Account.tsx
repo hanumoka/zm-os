@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { UserView } from "@zm/platform-contracts";
+import { checkCreatorName, type UserView } from "@zm/platform-contracts";
 import { api, errorMessage } from "./api";
 import { Field, FormSection, SectionTitle, Status } from "./components";
 import { label, type Report, type RunAction } from "./types";
@@ -98,6 +98,66 @@ export function Enrollment({
         !error && <p role="status">인증 상태를 확인하고 있습니다…</p>
       )}
     </>
+  );
+}
+/**
+ * Public creator name (zm-docs DEC-0280). Set when the first game is registered; renaming here
+ * changes the name on every game of this member at once.
+ */
+function CreatorName({
+  user,
+  busy,
+  run,
+}: {
+  user: UserView;
+  busy: boolean;
+  run: RunAction;
+}): React.JSX.Element {
+  const [value, setValue] = useState(user.creatorName ?? "");
+  return (
+    <FormSection title="제작자 이름">
+      {user.creatorName ? (
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              const checked = checkCreatorName(value);
+              if (!checked.ok) throw new Error(checked.message);
+              await api("/me/creator-name", "PUT", { creatorName: checked.name });
+            }, "제작자 이름을 바꿨습니다. 내 모든 게임에 새 이름이 보입니다.");
+          }}
+        >
+          <Field
+            label="제작자 이름"
+            hint="게임 목록과 게임 소개에 모두에게 보입니다."
+          >
+            <input
+              name="creatorName"
+              required
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              disabled={user.status !== "active" || user.requiresReauth}
+            />
+          </Field>
+          <button
+            type="submit"
+            disabled={
+              busy ||
+              user.status !== "active" ||
+              user.requiresReauth ||
+              value.trim() === user.creatorName
+            }
+          >
+            이름 바꾸기
+          </button>
+        </form>
+      ) : (
+        <p className="muted">
+          아직 제작자 이름이 없습니다. 처음 게임을 올릴 때 정합니다.
+        </p>
+      )}
+    </FormSection>
   );
 }
 export function Account({
@@ -219,6 +279,7 @@ export function Account({
         </div>
       ) : (
         <>
+          <CreatorName key={user.creatorName ?? ""} user={user} busy={busy} run={run} />
           <EmailCredentials user={user} busy={busy} run={run} mailboxUrl={mailboxUrl}/>
           <FormSection title="로그인 연결">
             <p>

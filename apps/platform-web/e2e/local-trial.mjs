@@ -119,6 +119,9 @@ try {
   await page
     .getByRole("textbox", { name: "앱 이름", exact: true })
     .fill(fixtureName);
+  // DEC-0280: the first app registration asks for the public creator name.
+  const creatorName = page.getByRole("textbox", { name: "제작자 이름", exact: true });
+  if (await creatorName.count()) await creatorName.fill("시험 제작자");
   await navigate("앱 등록");
   await success("앱을 등록했습니다. 이 앱 ID로 번들을 만들어 제출하세요.");
   appId = (await page.locator("code").first().innerText()).trim();

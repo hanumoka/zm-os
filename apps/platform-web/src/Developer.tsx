@@ -197,10 +197,14 @@ export function Developer({
               onSubmit={(e) => {
                 e.preventDefault();
                 const form = e.currentTarget;
-                const value = new FormData(form).get("name");
+                const values = new FormData(form);
+                const value = values.get("name");
+                // DEC-0280: the first game needs the public creator name.
+                const creatorName = values.get("creatorName");
                 void run(async () => {
                   const app = await api<ManagedApp>("/developer/apps", "POST", {
                     name: value,
+                    ...(creatorName === null ? {} : { creatorName }),
                   });
                   setSelectedId(app.id);
                   form.reset();
@@ -215,6 +219,11 @@ export function Developer({
                   placeholder="예: 하루 기록"
                 />
               </Field>
+              {!user.creatorName && (
+                <Field label="제작자 이름">
+                  <input name="creatorName" required />
+                </Field>
+              )}
               <button type="submit" className="primary" disabled={busy}>
                 앱 등록
               </button>

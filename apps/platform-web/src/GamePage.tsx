@@ -50,6 +50,7 @@ export function GamePage({
       <div className="game-hero" aria-hidden="true">{game.name.slice(0, 1)}</div>
       <div className="game-summary">
         <h1 id="game-title">{game.name}</h1>
+        {game.creatorName && <p className="game-creator">제작자 <strong>{game.creatorName}</strong></p>}
         <p className="game-card-meta">버전 {game.version} · <span className="free">무료</span></p>
         <div className="actions">
           {user ? (

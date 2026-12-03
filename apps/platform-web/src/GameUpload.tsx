@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
+  CREATOR_NAME_MAX,
   GAME_BUNDLE_LIMITS,
+  checkCreatorName,
   NO_PAYMENTS_OR_ADS_TEXTS,
   NO_PAYMENTS_OR_ADS_TEXT_VERSION,
   RIGHTS_TEXTS,
@@ -74,6 +76,8 @@ export function GameUpload({
   if (loadError) return <><p role="alert" className="error-text">{loadError}</p><Link to={paths.myGames()}>내 게임으로</Link></>;
   if (reviewOn === null || (gameId && !game)) return <p role="status">올리기 화면을 준비하고 있습니다…</p>;
   const limits = GAME_BUNDLE_LIMITS;
+  // DEC-0280 1: a member's first game asks for the public creator name once.
+  const askCreatorName = !game && !createdId && !user.creatorName;
   return (
     <section className="game-upload" aria-labelledby="upload-title">
       <div className="community-title">
@@ -89,7 +93,13 @@ export function GameUpload({
         void run(async () => {
           let id = game?.id ?? createdId;
           if (!id) {
-            id = (await api<ManagedApp>("/developer/apps", "POST", { name })).id;
+            let creatorName: string | undefined;
+            if (askCreatorName) {
+              const checked = checkCreatorName(values.get("creatorName"));
+              if (!checked.ok) throw new Error(checked.message);
+              creatorName = checked.name;
+            }
+            id = (await api<ManagedApp>("/developer/apps", "POST", { name, creatorName })).id;
             setCreatedId(id);
           }
           const ticket = await api<GameUploadTicket>(`/developer/apps/${id}/version-uploads`, "POST", {
@@ -112,6 +122,11 @@ export function GameUpload({
         {game ? null : (
           <Field label="게임 이름">
             <input name="name" required maxLength={60} readOnly={Boolean(createdId)} />
+          </Field>
+        )}
+        {askCreatorName && (
+          <Field label="제작자 이름" hint={`게임 목록과 게임 소개에 모두에게 보입니다. 처음 한 번만 정하고, 내 계정에서 바꿀 수 있습니다. ${CREATOR_NAME_MAX}자 이하.`}>
+            <input name="creatorName" required autoComplete="nickname" />
           </Field>
         )}
         {createdId && <p className="notice">게임은 등록했습니다. 아래 정보로 파일만 다시 올리면 됩니다.</p>}
