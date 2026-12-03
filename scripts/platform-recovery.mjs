@@ -242,7 +242,7 @@ export async function runRecovery() {
       const manifest = { schemaVersion: 1, appId: app.id, version, name: '복구 시험', description: '로컬 복구 검증', category: 'tools', entry: 'index.html', permissions: ['local-storage','cloud-storage'], apiOrigins: [], privacyNotice: '시험 기기와 서버에 개인 데이터를 저장합니다.' };
       const zip = await createZip([{ path: 'manifest.json', data: Buffer.from(JSON.stringify(manifest)) }, { path: 'index.html', data: Buffer.from(`<!doctype html><meta charset="utf-8"><title>복구 ${version}</title><p>fixture ${version}</p>`) }, { path: '한글 폴더/시험.JS', data: Buffer.from(`globalThis.recoveryVersion = '${version}';`) }]);
       // DEC-0264: metadata comes from the upload request; manifest.json stays in the ZIP as an ordinary file.
-      const ticket = await developer.ok(`/developer/apps/${app.id}/version-uploads`, 'POST', { name: manifest.name, description: manifest.description, category: manifest.category, permissions: manifest.permissions, apiOrigins: manifest.apiOrigins, privacyNotice: manifest.privacyNotice, rightsConfirmed: true });
+      const ticket = await developer.ok(`/developer/apps/${app.id}/version-uploads`, 'POST', { name: manifest.name, description: manifest.description, category: manifest.category, permissions: manifest.permissions, apiOrigins: manifest.apiOrigins, privacyNotice: manifest.privacyNotice, rightsConfirmed: true, noPaymentsOrAdsConfirmed: true });
       const submitted = await developer.ok(`/developer/apps/${app.id}/version-uploads/${ticket.uploadId}`, 'PUT', zip); versions.push(submitted.id);
       assert.equal(await workOnce(db, cfg(names.source, sourceFiles)), true);
       await developer.ok(`/developer/versions/${submitted.id}/submit`, 'POST', {});

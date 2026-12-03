@@ -204,6 +204,7 @@ const upload = async (app, version) => {
   await page.getByRole("textbox", { name: /외부 서버 주소/ }).fill(manifest.apiOrigins.join("\n"));
   await page.getByRole("textbox", { name: /개인정보 처리 안내/ }).fill(manifest.privacyNotice);
   await page.getByRole("checkbox", { name: /공개할 권리가 있습니다/ }).check();
+  await page.getByRole("checkbox", { name: /광고 수익화가 없습니다/ }).check();
   await page.getByLabel("웹 번들 ZIP").setInputFiles(bundle);
   await nav(page, "번들 업로드");
   await success(page, "번들을 업로드했습니다. 검사 결과를 확인해 주세요.");
@@ -280,6 +281,11 @@ let completed = false;
 let testUserId = "";
 try {
   await login(operator, "owner", "google");
+  // This script covers the review-on flow (DEC-0180 via zm-docs DEC-0252 7); review starts off.
+  await request(operator, "/operator/settings/game-version-review", "PUT", {
+    enabled: true,
+    reason: "웹 인수 시험은 검수 켜짐 흐름을 확인한다",
+  });
   await login(page);
   const user = await me(page);
   const prior = await request(page, "/developer/apps");
