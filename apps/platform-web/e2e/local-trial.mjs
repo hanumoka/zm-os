@@ -254,29 +254,19 @@ try {
   const appRecord = operator
     .locator(".record-list>li")
     .filter({ hasText: fixtureName });
+  // zm-docs DEC-0253: one stop kind; the running app closes at its next run-grant check.
   await appRecord
     .getByRole("combobox", { name: "운영 상태", exact: true })
-    .selectOption("normal_suspended");
+    .selectOption("stopped");
   await appRecord
     .getByRole("textbox", { name: "변경 사유", exact: true })
-    .fill("일반 중지 기존 실행 유지 확인");
+    .fill("운영자 중지 실행 중 화면 종료 확인");
   await appRecord.getByRole("button", { name: "운영 상태 변경" }).click();
   await operator
     .getByText("앱 운영 상태를 변경했습니다.", { exact: true })
     .waitFor();
-  await page.waitForTimeout(5500);
-  assert.equal(await page.locator("iframe").count(), 1);
-  await iframe.getByRole("button", { name: "저장", exact: true }).click();
-  await iframe.getByText("현재 기기에 저장했습니다.").waitFor();
-  await appRecord
-    .getByRole("combobox", { name: "운영 상태", exact: true })
-    .selectOption("emergency_suspended");
-  await appRecord
-    .getByRole("textbox", { name: "변경 사유", exact: true })
-    .fill("긴급 중지 기존 실행 권한 차단 확인");
-  await appRecord.getByRole("button", { name: "운영 상태 변경" }).click();
   await page.locator("iframe").waitFor({ state: "detached", timeout: 12000 });
-  pass("일반 중지 기존 실행 유지, 긴급 중지 후 호스트 종료");
+  pass("운영자 중지 후 실행 중인 앱도 호스트 종료");
   await operator.close();
   await navigate("내 앱");
   const stopped = page.locator(".app-card").filter({ hasText: fixtureName });

@@ -125,7 +125,7 @@ try{
   await b.page.setViewportSize({width:1440,height:1000});
   pass('다른 브라우저의 명시적 복원·새 실행 세션·390px 표시 조정은 서버 배치를 바꾸지 않음');
 
-  step='blocked';await owner.request('/operator/apps/'+app.id+'/availability','PUT',{status:'normal_suspended',reason:'복원 중지 경계 시험',revision:(await appState()).revision});
+  step='blocked';await owner.request('/operator/apps/'+app.id+'/availability','PUT',{status:'stopped',reason:'복원 중지 경계 시험',revision:(await appState()).revision});
   await b.page.reload();await settings(b);await b.page.getByRole('button',{name:'저장한 창 복원',exact:true}).click();
   await b.page.getByText('1개 창을 복원했습니다.',{exact:true}).waitFor();assert.equal(await b.page.locator('[data-kind="app"]').count(),0);
   await owner.request('/operator/apps/'+app.id+'/availability','PUT',{status:'allowed',reason:'동의 철회 시험 준비',revision:(await appState()).revision});

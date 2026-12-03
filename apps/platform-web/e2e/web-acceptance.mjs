@@ -671,7 +671,7 @@ try {
     (app) => app.id === memo.id,
   );
   await request(operator, `/operator/apps/${memo.id}/availability`, "PUT", {
-    status: "normal_suspended",
+    status: "stopped",
     reason: "재승인 후 앱 중지 유지 시험",
     revision: stopApp.revision,
   });
@@ -723,7 +723,7 @@ try {
   assert.equal(
     (await request(page, "/developer/apps")).find((app) => app.id === memo.id)
       .availability,
-    "normal_suspended",
+    "stopped",
   );
   pass(
     "개발자 자격 취소 사유·공개 중단 허용·재공개 차단·재신청·재승인 후 앱 중지 유지",
