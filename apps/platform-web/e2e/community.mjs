@@ -79,8 +79,11 @@ try {
   await owner.getByRole('button', { name: '올리기', exact: true }).click();
   assert.match(await owner.getByRole('alert').innerText(), /index\.html/);
   await owner.getByText('게임은 등록했습니다.', { exact: false }).waitFor();
-  const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>${name}</title><h1>${name}</h1><p>커뮤니티 시험 실행</p></html>`;
-  await owner.getByLabel('웹 게임 ZIP').setInputFiles(await zip([{ path: 'index.html', data: Buffer.from(html) }]));
+  // Like engine builds (.pck/.wasm/.data), the game fetches one of its own files; the run CSP allows
+  // only this session's asset folder besides declared external origins.
+  const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>${name}</title><h1>${name}</h1><p id="fetched">읽는 중</p>`+
+    `<script>fetch('./data/level.pck').then(r=>r.text()).then(t=>{document.getElementById('fetched').textContent=t;}).catch(()=>{document.getElementById('fetched').textContent='자기 파일 읽기 실패';});</script></html>`;
+  await owner.getByLabel('웹 게임 ZIP').setInputFiles(await zip([{ path: 'index.html', data: Buffer.from(html) }, { path: 'data/level.pck', data: Buffer.from('자기 파일 읽기 성공') }]));
   await owner.getByRole('button', { name: '올리기', exact: true }).click();
   await owner.getByText('게임 파일을 올렸습니다.', { exact: false }).waitFor();
   assert.equal(new URL(owner.url()).pathname, '/my/games');
@@ -158,13 +161,14 @@ try {
   await player.getByRole('button', { name: '▶ 플레이', exact: true }).click();
   await player.getByRole('button', { name: '동의하고 플레이', exact: true }).click();
   await player.frameLocator('iframe').getByRole('heading', { name, exact: true }).waitFor();
+  await player.frameLocator('iframe').getByText('자기 파일 읽기 성공', { exact: true }).waitFor();
   assert.equal(new URL(player.url()).pathname, `/games/${gameId}/play`);
   assert.equal(await player.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
   await player.screenshot({ path: join(output, 'play.png') });
   await player.getByRole('button', { name: '게임 닫고 소개로', exact: true }).click();
   await player.getByText('게임을 닫았습니다.', { exact: true }).waitFor();
   assert.equal(new URL(player.url()).pathname, `/games/${gameId}`);
-  pass('다른 회원이 로그인 뒤 소개로 돌아와 첫 실행 동의 후 격리 실행·소개로 복귀');
+  pass('다른 회원이 로그인 뒤 소개로 돌아와 첫 실행 동의 후 격리 실행(게임이 자기 파일을 fetch로 읽음)·소개로 복귀');
 
   step = 'unavailable';
   await api(owner, `/developer/apps/${gameId}/publication`, 'PUT', { published: false, revision: (await api(owner, '/developer/apps')).find(item => item.id === gameId).revision });

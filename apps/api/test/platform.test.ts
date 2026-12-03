@@ -357,7 +357,13 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.equal((await bob.call('/app-sessions','POST',{appId:memo.id})).status,409);await consent(bob,memo.id);await consent(bob,external.id);
       memoSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:memo.id});externalSession=await bob.ok<AppSessionView>('/app-sessions','POST',{appId:external.id});
       assert.notEqual(memoSession.appUserId,externalSession.appUserId);assert.notEqual(memoSession.appUserId,bobUser.id);
-      assert.match((await fetch(externalSession.documentUrl)).headers.get('content-security-policy')??'',/connect-src http:\/\/localhost:4320;/);
+      // connect-src: the declared external origins plus only this session's own asset folder, so
+      // engines can fetch their .pck/.wasm/.data files; no other session, version or game.
+      const connectSrc=async(session:AppSessionView):Promise<string>=>/connect-src ([^;]*);/.exec((await fetch(session.documentUrl)).headers.get('content-security-policy')??'')?.[1]??'';
+      const ownFolder=(session:AppSessionView):string=>new URL('./',session.documentUrl).toString();
+      assert.equal(await connectSrc(externalSession),`${ownFolder(externalSession)} http://localhost:4320`);
+      assert.equal(await connectSrc(memoSession),ownFolder(memoSession));
+      assert.match(ownFolder(memoSession),new RegExp(`/apps/${memoSession.id}/${memoSession.versionId}/[^/]+/$`));
       assert.equal((await alice.call(`/app-sessions/${memoSession.id}`)).status,403);
       const asset=await fetch(memoSession.documentUrl);assert.equal(asset.status,200);assert.match(asset.headers.get('content-security-policy')??'',/sandbox allow-scripts/);
       const encodedAsset=new URL('./'+encodeURIComponent('한글 폴더')+'/'+encodeURIComponent('시험 파일.JS'),memoSession.documentUrl);const script=await fetch(encodedAsset);assert.equal(script.status,200);assert.match(script.headers.get('content-type')??'',/^text\/javascript/);assert.equal(await script.text(),'globalThis.assetBoundary = "encoded-path";');
