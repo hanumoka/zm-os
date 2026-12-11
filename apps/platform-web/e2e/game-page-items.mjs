@@ -65,7 +65,7 @@ async function login(page, subject) {
   await page.getByRole('combobox', { name: '모의 로그인 제공자', exact: true }).selectOption('google');
   await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: '모의 로그인', exact: true }).click();
-  await page.getByRole('link', { name: '내 계정', exact: true }).waitFor();
+  await page.getByRole('button', { name: '로그아웃', exact: true }).waitFor();
 }
 /** Width the browser decoded, so a broken or blocked image fails the check. */
 const decodedWidth = locator => locator.evaluate(async img => { await img.decode().catch(() => {}); return img.naturalWidth; });
@@ -192,6 +192,7 @@ try {
   step = 'operator:limit';
   await operator.goto(origin+'/login?next=%2Foperator');
   await login(operator, 'owner');
+  await operator.waitForURL(origin+'/admin/');
   await operator.getByRole('heading', { name: '운영', exact: true, level: 1 }).waitFor();
   const limitForm = operator.getByRole('form', { name: '스크린샷 장수 바꾸기' });
   await limitForm.getByText('최대 5장', { exact: false }).waitFor();

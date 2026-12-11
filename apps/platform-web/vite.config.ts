@@ -1,8 +1,16 @@
 import { defineConfig } from "vite";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
-  build: { rollupOptions: { input: ["index.html", "admin/index.html"] } },
+  build: {
+    rollupOptions: {
+      input: [
+        fileURLToPath(new URL("./index.html", import.meta.url)),
+        fileURLToPath(new URL("./admin/index.html", import.meta.url)),
+      ],
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 4300,
