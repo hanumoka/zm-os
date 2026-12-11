@@ -176,6 +176,7 @@ CREATE INDEX IF NOT EXISTS apps_published_at ON apps(published_at DESC) WHERE pu
 -- DEC-0280 (zm-docs): one public creator name per member, asked when the member registers a first
 -- game, changed on the account screen. Not asked at signup; NULL until then.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS creator_name text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_name text;
 
 -- DEC-0258 (zm-docs): the owner deletes a game at once. The row stays as a tombstone (operator stop
 -- records, audit and other members' data keep their references); every read path treats it as gone.

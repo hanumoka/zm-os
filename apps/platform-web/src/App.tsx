@@ -18,7 +18,7 @@ import { GamePage } from "./GamePage";
 import { GamePlay } from "./GamePlay";
 import { MyGames } from "./MyGames";
 import { GameUpload } from "./GameUpload";
-import { OperatorPage } from "./OperatorPage";
+import { MemberProfile } from "./MemberProfile";
 import { Link, navigate, paths, rememberReturn, takeReturn, useRoute } from "./router";
 
 /**
@@ -214,6 +214,9 @@ export function App(): React.JSX.Element {
   }, [loginNext, ready, user]);
   const onList = route.name === "list";
   useEffect(() => {
+    if (route.name === "operator") location.replace(paths.admin());
+  }, [route.name]);
+  useEffect(() => {
     if (!user || !onList) return;
     const next = takeReturn();
     if (next && next !== "/") navigate(next, true);
@@ -247,7 +250,8 @@ export function App(): React.JSX.Element {
         case "my-games": return <MyGames {...common} />;
         case "new-game": return <GameUpload key="new" user={user} busy={busy} run={run} />;
         case "new-version": return <GameUpload key={route.id} gameId={route.id} user={user} busy={busy} run={run} />;
-        case "operator": return <OperatorPage {...common} ready={ready} />;
+        case "operator": return <p role="status">Admin 웹으로 이동합니다.</p>;
+        case "profile": return <MemberProfile key={user?.id ?? "guest"} user={user} busy={busy} ready={ready} run={run} />;
         case "login": case "account": return <div className="community-account-page">
           <Account {...common} testMode={testMode} mailboxUrl={mailboxUrl} onWithdraw={secret => {
             acceptUser(null); if (secret) setLookupSecret(secret);

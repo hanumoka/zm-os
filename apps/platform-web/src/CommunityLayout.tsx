@@ -37,7 +37,8 @@ export function CommunityLayout({
           {!ready ? null : user ? (
             <>
               <Link to={paths.myGames()} ariaCurrent={route.name === "my-games"}>내 게임</Link>
-              {user.operator && <Link to={paths.operator()} ariaCurrent={route.name === "operator"}>운영</Link>}
+              {user.operator && <a href={paths.admin()}>운영</a>}
+              <Link to={paths.profile()} ariaCurrent={route.name === "profile"}>내 프로필</Link>
               <Link to={paths.account()} ariaCurrent={route.name === "account"}>내 계정</Link>
               <button type="button" className="small" disabled={busy} onClick={onLogout}>로그아웃</button>
             </>

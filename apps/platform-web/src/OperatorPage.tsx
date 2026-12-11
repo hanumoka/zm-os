@@ -11,7 +11,7 @@ import type {
 } from "@zm/platform-contracts";
 import { api, errorMessage } from "./api";
 import { Empty, Field } from "./components";
-import { Link, currentPath, paths } from "./router";
+import { paths } from "./router";
 import type { RunAction } from "./types";
 import "./community.css";
 interface Props {
@@ -30,20 +30,20 @@ interface Props {
 export function OperatorPage({ user, ready, revision, busy, run }: Props): React.JSX.Element {
   if (!ready) return <p role="status">불러오고 있습니다…</p>;
   if (!user)
-    return <Empty><Link to={paths.login(currentPath())} className="button primary">로그인</Link></Empty>;
+    return <Empty><a href={paths.login(paths.admin())} className="button primary">로그인</a></Empty>;
   if (!user.operator)
-    return <section className="game-unavailable"><h1>운영자만 볼 수 있는 화면입니다.</h1><Link to={paths.list()}>게임 목록으로</Link></section>;
+    return <section className="game-unavailable"><h1>운영자만 볼 수 있는 화면입니다.</h1><a href={paths.list()}>게임 목록으로</a></section>;
   if (user.status !== "active" || user.requiresReauth)
     return <p className="error-text">지금 계정 상태로는 운영 기능을 쓸 수 없습니다. 내 계정에서 확인해 주세요.</p>;
   return (
     <>
       <div className="community-title">
         <h1>운영</h1>
-        <p>게임 중지와 계정 이용 정지, 게임 소개 설정을 처리합니다. 모든 처리에는 사유가 필요하며 기록으로 남습니다.</p>
+        <p>회원의 활동명과 계정 상태를 조회하고 게임과 회원의 이용 상태를 관리합니다.</p>
       </div>
+      <MemberSuspensions self={user.id} revision={revision} busy={busy} run={run} />
       <GameStops revision={revision} busy={busy} run={run} />
       <ScreenshotLimit revision={revision} busy={busy} run={run} />
-      <MemberSuspensions self={user.id} revision={revision} busy={busy} run={run} />
     </>
   );
 }
@@ -78,17 +78,17 @@ function useSearch<T>(path: string, revision: number): {
   error: string;
   search: (query: string) => void;
 } {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState({ text: "" });
   const [results, setResults] = useState<T[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
-    void api<T[]>(`${path}?${new URLSearchParams({ q: query })}`)
+    void api<T[]>(`${path}?${new URLSearchParams({ q: query.text })}`)
       .then(found => { if (current) { setResults(found); setError(""); } })
-      .catch(e => { if (current) setError(errorMessage(e)); });
+      .catch(e => { if (current) { setResults(null); setError(errorMessage(e)); } });
     return (): void => { current = false; };
   }, [path, query, revision]);
-  return { results, error, search: setQuery };
+  return { results, error, search: text => setQuery({ text }) };
 }
 function SearchForm({ label, placeholder, onSearch }: {
   label: string;
@@ -218,19 +218,19 @@ function MemberSuspensions({ self, revision, busy, run }: {
   const { results, error, search } = useSearch<OperatorMemberView>("/operator/members", revision);
   return (
     <section className="operator-section" aria-labelledby="operator-members">
-      <h2 id="operator-members">계정 이용 정지</h2>
+      <h2 id="operator-members">회원 조회와 이용 정지</h2>
       <p className="muted">
         정지된 회원은 로그인해도 게임 올리기·내 게임 관리·플레이를 할 수 없습니다. 계정과 올린 게임은 지우지 않습니다.
         그 회원의 공개 게임은 그대로 공개되므로 문제가 있으면 게임을 따로 중지하세요. 정지를 풀어도 따로 한 게임 중지는 풀리지 않습니다.
       </p>
-      <SearchForm label="회원 ID, 이메일 주소 또는 제작자 이름" placeholder="회원 ID, 이메일 주소 또는 제작자 이름" onSearch={search} />
+      <SearchForm label="회원 ID, 이메일 주소 또는 제작자 이름, 활동명" placeholder="활동명, 회원 ID, 이메일 주소, 제작자 이름" onSearch={search} />
       {error && <p role="alert" className="error-text">{error}</p>}
       {results === null ? (!error && <p role="status">회원을 불러오고 있습니다…</p>)
         : results.length === 0 ? <p className="muted">찾은 회원이 없습니다.</p>
           : (
             <ul className="operator-list" aria-label="찾은 회원">
               {results.map(member => {
-                const name = member.creatorName ?? "제작자 이름 없음";
+                const name = member.profileName ?? "활동명 미설정";
                 const suspended = member.status === "suspended";
                 return (
                   <li key={member.id}>
@@ -242,6 +242,7 @@ function MemberSuspensions({ self, revision, busy, run }: {
                         {member.id === self && <span className="muted">현재 계정</span>}
                       </header>
                       <p className="muted">ID {member.id}</p>
+                      {member.creatorName && <p>게임 제작자 이름 {member.creatorName}</p>}
                       {member.suspendReason && <p>정지 사유: <span className="preserve-lines">{member.suspendReason}</span></p>}
                       {member.id !== self && (
                         <form className="operator-action" aria-label={`${name} ${suspended ? "정지 해제" : "이용 정지"}`}

@@ -10,6 +10,7 @@ import {
   appAvailabilities,
   appTypeSchema,
   checkCreatorName,
+  profileNameSchema,
   gameVersionInputSchema,
   GAME_ENTRY,
   GAME_IMAGE_TYPES,
@@ -956,6 +957,11 @@ export class Platform {
         z.object({ intent: z.literal("reauth") }).safeParse(body).success);
     const a = await actor(db, req, restrictedAllowed);
     if (method === "GET" && path === "/me") return userView(db, a);
+    if (method === "PUT" && path === "/me/profile") {
+      const { profileName } = z.object({ profileName: profileNameSchema }).strict().parse(body);
+      await db.query("UPDATE users SET profile_name=$1 WHERE id=$2", [profileName, a.id]);
+      return { profileName };
+    }
     if (method === "PUT" && path === "/me/creator-name") {
       // DEC-0280 3: every game of this member shows the new name at once.
       const data = z.object({ creatorName: z.string().max(400) }).strict().parse(body);

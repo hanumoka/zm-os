@@ -89,6 +89,9 @@ export async function actorByHash(
   };
 }
 export async function userView(db: PoolClient, a: Actor): Promise<object> {
+  const names = await one<{ creator_name: string | null; profile_name: string | null }>(
+    db, "SELECT creator_name,profile_name FROM users WHERE id=$1", [a.id],
+  );
   const providers = (
     await db.query<{ provider: string }>(
       "SELECT provider FROM identities WHERE user_id=$1 ORDER BY provider",
@@ -104,9 +107,8 @@ export async function userView(db: PoolClient, a: Actor): Promise<object> {
     providers,
     csrf: a.csrf,
     requiresReauth: a.restricted,
-    creatorName:
-      (await one<{ creator_name: string | null }>(db, "SELECT creator_name FROM users WHERE id=$1", [a.id]))
-        ?.creator_name ?? null,
+    creatorName: names?.creator_name ?? null,
+    profileName: names?.profile_name ?? null,
   };
 }
 export async function issueSession(

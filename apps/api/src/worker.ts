@@ -118,7 +118,7 @@ export async function workOnce(db: Database, cfg: Config): Promise<boolean> {
     await tx.query("DELETE FROM hidden_default_apps WHERE user_id=$1", [withdrawal.user_id]);
     await tx.query("DELETE FROM workspaces WHERE user_id=$1", [withdrawal.user_id]);
     // DEC-0280: the public creator name is profile data.
-    await tx.query("UPDATE users SET creator_name=NULL WHERE id=$1", [withdrawal.user_id]);
+    await tx.query("UPDATE users SET creator_name=NULL,profile_name=NULL WHERE id=$1", [withdrawal.user_id]);
     await tx.query("DELETE FROM consents WHERE user_id=$1", [
       withdrawal.user_id,
     ]);

@@ -13,7 +13,8 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | GET /health | `{ok:true, mode:'local-test'}` |
 | POST /test/login | `{subject:'owner'|'alice'|'bob',provider:'google'|'github',ageConfirmed:true}` → UserView. loopback 시험 전용 |
 | GET /auth/:provider/start | OAuth로 이동. 실제 설정이 없으면 503 |
-| GET /me | UserView |
+| GET /me | `UserView`. 클라이언트의 `/profile`은 `profileName`을 읽는다. 아직 활동명을 저장하지 않은 회원은 `null`이다. |
+| PUT /me/profile | `{profileName}` → `{profileName}`. 로그인한 회원 본인의 커뮤니티 활동명을 저장한다. 앞뒤 공백을 지우고 유니코드 코드 포인트 1~40개를 허용한다. 회원끼리 이름이 겹칠 수 있다. 게임에 표시하는 제작자 이름은 별도로 관리한다. |
 | GET /me/workspace?expectedUserId= | 계정별 환경·저장한 창 배치·수정 번호. [상세 계약](workspace.md#http와-데이터) |
 | PUT /me/workspace | {expectedUserId,revision,requestId,workspace}. 충돌 409, 같은 마지막 요청 재시도는 같은 결과 |
 | POST /logout | `{}` → `{ok:true}` |
@@ -75,7 +76,7 @@ API는 `/v1`, JSON을 반환한다. 오류는 `{code,message}`와 HTTP 400/401/4
 | GET /operator/games?q= | 운영자 전용. 회원 게임을 ID(정확히) 또는 이름 일부로 찾는다(최대 50개, 삭제한 게임 제외) → `OperatorGameView[]`(공개 여부·중지 사유·중지/해제 이력 최근 20건) |
 | GET /operator/apps | 앱 객체[] |
 | GET /operator/users | 사용자 최소 객체[] |
-| GET /operator/members?q= | 운영자 전용. 회원을 ID·이메일 로그인 주소(정확히) 또는 제작자 이름 일부로 찾는다(탈퇴 제외) → `OperatorMemberView[]`(정지 사유·정지/해제 이력 최근 20건) |
+| GET /operator/members?q= | Admin 웹 `/admin/`에서 운영자가 회원을 조회한다. 회원 ID와 이메일 로그인 주소는 정확히 일치해야 하고, 활동명과 제작자 이름은 일부만 입력해도 된다. 탈퇴한 회원은 제외한다. `OperatorMemberView[]`는 회원 ID, 활동명, 제작자 이름, 정지 사유와 최근 정지·해제 이력 20건을 포함한다. |
 | PUT /operator/users/:id/availability | `{status:'active'|'suspended',reason}`. 사유 필수, 같은 상태는 409 `ALREADY_SUSPENDED`·`NOT_SUSPENDED`. 정지된 회원은 로그인해도 올리기·내 게임·플레이가 막히고(403 `ACCOUNT_SUSPENDED`) 데이터는 남는다. 그 회원의 게임은 중지되지 않으며 해제해도 따로 한 게임 중지는 풀리지 않는다(zm-docs DEC-0271). 감사 기록 `user.availability` |
 | (게임 신고) | 없음. 첫 버전에는 게임 신고를 두지 않는다(zm-docs DEC-0256). 예전 `POST /apps/:id/reports`·`GET /me/reports`·`GET /operator/reports`·`POST /operator/reports/:id/decisions`는 404. 남은 `reports` 행은 보여 주지 않는다 |
 | POST /me/withdrawal/prepare | 최근 재인증 → `{receiptId,lookupSecret}`. 링크를 먼저 보관, 탈퇴는 아직 접수하지 않음 |

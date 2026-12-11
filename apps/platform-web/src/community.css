@@ -2,6 +2,14 @@
 .community {
   min-height: 100dvh;
 }
+.member-profile {
+  max-width: 32rem;
+}
+.member-profile form {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+}
 .community-header {
   position: sticky;
   top: 0;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 /**
  * Minimal client-side routes for the game community screens (zm-docs DEC-0279).
- * Paths are read from `location.pathname`; the Vite server answers every path with index.html.
+ * Client routes share index.html. The admin web has its own document at /admin/.
  * The virtual-OS desktop stays at `/desktop` until it is removed.
  */
 export type Route =
@@ -13,6 +13,7 @@ export type Route =
   | { name: "new-version"; id: string }
   | { name: "login"; next: string }
   | { name: "account" }
+  | { name: "profile" }
   | { name: "operator" }
   | { name: "desktop" }
   | { name: "not-found" };
@@ -32,7 +33,8 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (parts[0] === "login" && parts.length === 1)
     return { name: "login", next: safeNext(new URLSearchParams(search).get("next")) };
   if (parts[0] === "account" && parts.length === 1) return { name: "account" };
-  if (parts[0] === "operator" && parts.length === 1) return { name: "operator" };
+  if (parts[0] === "profile" && parts.length === 1) return { name: "profile" };
+  if ((parts[0] === "operator" || parts[0] === "admin") && parts.length === 1) return { name: "operator" };
   if (parts[0] === "games" && segmentPattern.test(id)) {
     if (parts.length === 2) return { name: "game", id };
     if (parts.length === 3 && parts[2] === "play") return { name: "play", id };
@@ -55,9 +57,16 @@ export const paths = {
   newVersion: (id: string): string => `/my/games/${encodeURIComponent(id)}/versions/new`,
   login: (next: string): string => `/login?${new URLSearchParams({ next: safeNext(next) })}`,
   account: (): string => "/account",
+  profile: (): string => "/profile",
+  admin: (): string => "/admin/",
   operator: (): string => "/operator",
 };
 export function navigate(path: string, replace = false): void {
+  if (path === paths.admin() || path === paths.operator()) {
+    if (replace) location.replace(paths.admin());
+    else location.assign(paths.admin());
+    return;
+  }
   if (replace) history.replaceState(null, "", path);
   else history.pushState(null, "", path);
   window.dispatchEvent(new Event(ROUTE_EVENT));

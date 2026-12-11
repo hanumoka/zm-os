@@ -1,5 +1,11 @@
 # Current Phase
 
+## 2026-12-11 회원 프로필과 Admin 회원 조회
+
+[도메인 단위 개발 결정](https://github.com/hanumoka/zm-docs/blob/main/docs/governance/decisions/DEC-0303-zm-os-develops-by-domain-with-client-and-admin-webs.md)에 따라 첫 기능을 구현했다. 회원은 클라이언트 웹에서 자기 활동명을 바꾸고, 서비스 운영자는 별도 Admin 웹에서 회원 ID와 활동명을 조회한다. 게임 제작자 이름은 게임 등록·계정 화면에서 관리한다.
+
+로컬에서 API 테스트 96개와 웹 단위 테스트 10개가 통과했다. 일반 회원과 운영자로 브라우저 세션을 나누어 활동명 저장·새로고침·다시 검색과 일반 회원의 Admin 접근 거부를 확인했다. 소유자가 [두 화면을 사용해 본 뒤](../01-architecture/platform-trial.md#회원-프로필과-admin-웹을-함께-확인하기) 다음 수정 범위를 정한다.
+
 ## 2026-12-03 실시간 연결 막기 확인과 보완 (zm-docs DEC-0274 8단계, DEC-0266) — ✅ 구현, 🔄 검토 대기
 
 작업 브랜치 `feat/block-realtime-connections`(분기 기준 `main@5f20711`)에 구현했으며 main 반영 전이다. 새 웹 시험 `realtime-block`이 외부 서버 주소를 등록한 게임 안에서 연결을 시도해 Chrome 158에서 확인했다. 등록한 주소로의 일반 요청은 되고, WebSocket(`ws`·`wss`)은 등록한 주소라도 실행 CSP `connect-src`가 막는다. main의 CSP도 이미 막고 있었다. WebRTC·등록한 https 주소로의 WebTransport·EventSource는 브라우저가 강제하는 설정으로 막지 못해 한계로 남겼다. 실행 CSP에 `webrtc 'block'`을 더했지만 Chrome은 무시한다. 게임 등록 화면에 실시간 연결 안내를 보인다(DEC-0266 4). API 시험의 간헐 실패(`DROP DATABASE ... WITH (FORCE)` 때 잡히지 않은 FATAL)는 `Database.close`가 소켓이 닫힐 때까지 기다리지 않아서였고 고쳤다. 결과표는 [시험 계약](../01-architecture/platform-api-trial.md#게임-실행-영역의-연결-제한)에, 고른 세부·검증·한계는 [2026-12 기록](../11-archive/2026-12.md)에 있다.

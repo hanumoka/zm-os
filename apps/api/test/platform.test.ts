@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes,createHash } from 'node:crypto';
-import { readFile,mkdtemp,rm,readdir,writeFile,chmod } from 'node:fs/promises';
+import { readFile,mkdtemp,rm,readdir,writeFile,mkdir,rename,rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -42,6 +42,27 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
   try{
     let ready=false;for(let n=0;n<60;n++){try{if((await guest.call('/health')).status===200){ready=true;break;}}catch{/* The owned HTTP process is still starting. */}await new Promise(r=>setTimeout(r,200));}assert.ok(ready,logs);
     const ownerUser=await owner.login('owner'),aliceUser=await alice.login('alice'),bobUser=await bob.login('bob');
+    await t.test('회원의 활동명 변경은 본인 프로필과 운영자 검색에 함께 반영된다', async () => {
+      const search = (name: string) => owner.ok<Array<{ id: string; profileName: string | null }>>(
+        '/operator/members?q=' + encodeURIComponent(name),
+      );
+      assert.equal(aliceUser.profileName, null);
+      assert.equal((await guest.call('/me/profile', 'PUT', { profileName: '새 이름' })).status, 401);
+      assert.equal((await alice.call('/operator/members')).status, 403);
+      assert.equal((await alice.call('/me/profile', 'PUT', { profileName: '   ' })).status, 400);
+      assert.equal((await alice.call('/me/profile', 'PUT', { profileName: '가'.repeat(41) })).status, 400);
+      const saved = await alice.ok('/me/profile', 'PUT', { profileName: '  새싹 제작자  ' });
+      assert.equal(saved.profileName, '새싹 제작자');
+      assert.equal((await alice.ok<UserView>('/me')).creatorName, null);
+      assert.deepEqual((await search('새싹')).map(member => member.id), [aliceUser.id]);
+      await alice.ok('/me/profile', 'PUT', { profileName: '픽셀 정원' });
+      assert.equal((await alice.ok<UserView>('/me')).profileName, '픽셀 정원');
+      assert.equal((await bob.ok<UserView>('/me')).profileName, null);
+      assert.deepEqual(await search('새싹'), []);
+      assert.equal((await search(aliceUser.id))[0]?.profileName, '픽셀 정원');
+      await bob.ok('/me/profile', 'PUT', { profileName: '픽셀 정원' });
+      assert.deepEqual(new Set((await search('픽셀 정원')).map(member => member.id)), new Set([aliceUser.id, bobUser.id]));
+    });
     await t.test('로컬 운영자 CLI의 조회·권한 부여·회수와 마지막 운영자 보호',async()=>{
       const runAdmin=async(action:string,id?:string):Promise<{exitCode:number|null;stdout:string;stderr:string}>=>{
         const command=spawn(process.execPath,['--import','tsx','src/admin.ts',action,...(id?[id]:[])],{cwd:new URL('..',import.meta.url),env:{...process.env,ZM_MODE:'local-test',ZM_TEST_AUTH:'1',DATABASE_URL:cfg.databaseUrl,ZM_FILES:files,PORT:String(cfg.port),ASSET_PORT:String(cfg.assetPort),WEB_ORIGIN:cfg.webOrigin,ASSET_ORIGIN:cfg.assetOrigin,ZM_ASSET_SECRET:cfg.assetSecret},stdio:['ignore','pipe','pipe'],windowsHide:true});
@@ -432,16 +453,21 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       // recorded and retried, and the game stays deleted meanwhile.
       const jobs=async():Promise<Array<{version_id:string;status:string;attempts:number;targets:string[];removed:string[];error:string}>>=>(await db.pool.query('SELECT version_id,status,attempts,targets,removed,error FROM game_file_cleanups WHERE app_id=$1 ORDER BY version_id',[game.id])).rows;
       assert.deepEqual((await jobs()).map(job=>[job.status,job.targets.length]),[['queued',2],['queued',2]]);
-      const stuck=join(files,'prepared',(await prepared()).find(name=>name.startsWith(v1.id))!);
-      const rootUser=process.getuid?.()===0;
-      if(!rootUser){
-        await chmod(stuck,0o500);
-        try{while(await workOnce(db,cfg)){/* Run every due cleanup once. */}}finally{await chmod(stuck,0o700);}
-        const failed=(await jobs()).find(job=>job.version_id===v1.id)!;
-        assert.equal(failed.status,'retry_wait');assert.equal(failed.attempts,1);assert.ok(failed.error);
-        assert.equal((await guest.call(`/games/${game.id}`)).status,404);
-        await db.pool.query("UPDATE game_file_cleanups SET next_attempt_at=now() WHERE app_id=$1",[game.id]);
+      // A directory at a ZIP path makes a file-only removal fail on Windows and Unix, including as root.
+      const blockedZip = zips[0]!;
+      const savedZip = blockedZip + '.saved';
+      await rename(blockedZip, savedZip);
+      await mkdir(blockedZip);
+      try {
+        while (await workOnce(db, cfg)) { /* Run every due cleanup once. */ }
+      } finally {
+        await rmdir(blockedZip);
+        await rename(savedZip, blockedZip);
       }
+      const failed=(await jobs()).find(job=>job.version_id===v1.id)!;
+      assert.equal(failed.status,'retry_wait');assert.equal(failed.attempts,1);assert.ok(failed.error);
+      assert.equal((await guest.call(`/games/${game.id}`)).status,404);
+      await db.pool.query("UPDATE game_file_cleanups SET next_attempt_at=now() WHERE app_id=$1",[game.id]);
       while(await workOnce(db,cfg)){/* Retry the due cleanup. */}
       const done=await jobs();assert.deepEqual(done.map(job=>job.status),['completed','completed']);
       for(const job of done)assert.ok(job.removed.length>=1,JSON.stringify(job));

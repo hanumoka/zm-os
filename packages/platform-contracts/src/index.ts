@@ -185,6 +185,7 @@ export interface UserView {
   requiresReauth?: boolean;
   /** Public creator name (DEC-0280); null until the member registers a first game. */
   creatorName: string | null;
+  profileName: string | null;
 }
 /**
  * `GET /me/withdrawal`: what the withdrawal confirmation screen shows (DEC-0272 4). Withdrawal
@@ -200,6 +201,9 @@ export const CREATOR_NAME_MAX = 40;
  * break the card layout or disguise itself, so they are refused.
  */
 const CREATOR_NAME_FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/u;
+export const profileNameSchema = z.string().trim().min(1, "활동명을 입력해 주세요.")
+  .refine(name => [...name].length <= 40, "활동명은 40자까지 입력할 수 있습니다.")
+  .refine(name => !CREATOR_NAME_FORBIDDEN.test(name), "활동명에는 줄바꿈이나 제어 문자를 쓸 수 없습니다.");
 /**
  * Minimal creator name rules (DEC-0280 6): trim, not empty, at most CREATOR_NAME_MAX characters,
  * no control characters. Duplicates and banned words are not checked (DEC-0280 7).
@@ -341,6 +345,7 @@ export interface OperatorGameView {
 /** A member as the operator screen finds it (DEC-0271). */
 export interface OperatorMemberView {
   id: string;
+  profileName: string | null;
   status: "active" | "suspended";
   operator: boolean;
   creatorName: string | null;
