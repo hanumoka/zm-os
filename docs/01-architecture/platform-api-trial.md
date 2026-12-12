@@ -1,5 +1,7 @@
 # 로컬 시험 API 계약
 
+회원과 운영자의 계정 이메일은 앞뒤 공백을 제거하고 소문자로 저장한다. `GET /me`의 `emailAddress`와 Admin 회원 조회의 `emailAddress`가 이 값을 제공한다. Google 신규 가입에는 UserInfo의 `email_verified`가 참인 주소를 사용한다. GitHub는 인증한 주소 중 대표 주소를 우선한다. 기존 회원은 연결한 제공자의 사용자 식별자로 찾으며 주소가 같은 다른 회원을 자동으로 연결하지 않는다. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [GitHub 이메일 API](https://docs.github.com/en/rest/users/emails#list-email-addresses-for-the-authenticated-user)
+
 2026-12-03 추가: 게임 올리기 규칙을 zm-docs [DEC-0180](https://github.com/hanumoka/zm-docs/blob/main/docs/governance/decisions/DEC-0180-zm-os-members-submit-games-without-creator-approval.md)·DEC-0263·DEC-0264·DEC-0265에 맞췄다. 게임 등록·버전 제출·공개에 개발자 승인이 필요하지 않다. 버전은 두 단계로 올린다. 크기 한도 오류는 413 `BUNDLE_LIMIT_EXCEEDED`이며 응답에 넘은 한도 `limit`(`zipBytes`·`expandedBytes`·`fileBytes`·`files`·`pathLength`)과 알 수 있으면 문제 파일 `file`을 함께 준다. 한도 값은 API 시작 때 `ZM_GAME_MAX_ZIP_BYTES`·`ZM_GAME_MAX_EXPANDED_BYTES`·`ZM_GAME_MAX_FILE_BYTES`·`ZM_GAME_MAX_FILES`·`ZM_GAME_MAX_PATH_LENGTH`로 바꿀 수 있고, 없으면 500 MB·500 MB·200 MB·1,000개·240자다.
 
 2026-11-05 추가: 개인 데이터의 SDK·HTTP 요청/응답·오류는 [개인 저장 계약](personal-storage.md#sdk와-http)을 따른다.

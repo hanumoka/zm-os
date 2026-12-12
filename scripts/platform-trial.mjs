@@ -113,6 +113,12 @@ for (let n = 0; n < 40; n++) {
   await new Promise((resolve) => setTimeout(resolve, 500));
 }
 if (!ready) throw new Error("시험 DB 준비 시간 초과");
+if (config.ZM_TEST_AUTH === "1") {
+  const seed = spawnSync(process.execPath, ["--import", "tsx", "src/seed-trial-admin.ts"], {
+    cwd: join(root, "apps/api"), env: { ...process.env, ...config }, stdio: "inherit", windowsHide: true,
+  });
+  if (seed.status !== 0) throw new Error("개발용 이메일 계정 준비 실패");
+}
 if (command === "setup") {
   console.info("시험 DB와 비공개 로컬 설정 준비 완료");
   process.exit(0);

@@ -174,6 +174,10 @@ export type JsonValue =
   | string
   | JsonValue[]
   | { [key: string]: JsonValue };
+export function trialAccountEmail(subject: string, provider: string): string {
+  const name = subject === "owner" ? "admin" : subject;
+  return `${name}${provider === "github" ? "+github" : ""}@test.com`;
+}
 export interface UserView {
   id: string;
   status: "active" | "suspended";
@@ -344,6 +348,7 @@ export interface OperatorGameView {
 }
 /** A member as the operator screen finds it (DEC-0271). */
 export interface OperatorMemberView {
+  emailAddress: string | null;
   id: string;
   profileName: string | null;
   status: "active" | "suspended";

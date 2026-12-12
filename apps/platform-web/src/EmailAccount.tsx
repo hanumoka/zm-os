@@ -41,7 +41,7 @@ export function EmailCredentials({user,busy,run,mailboxUrl}:{user:UserView;busy:
   const [email,setEmail]=useState(""), [password,setPassword]=useState(""), [next,setNext]=useState(""), [confirm,setConfirm]=useState("");
   const [change,setChange]=useState(false), [notice,setNotice]=useState("");
   if(!user.providers.includes("email")) return <FormSection title="이메일 로그인 추가">
-    <p>현재 로그인 수단으로 재인증한 뒤 이메일을 연결하세요. 다른 계정과 자동으로 합치지 않습니다.</p>
+    <p>현재 로그인 수단으로 재인증한 뒤 이메일을 연결하세요. 다른 주소를 인증하면 그 주소가 새 계정 이메일이 됩니다.</p>
     <form onSubmit={e=>{e.preventDefault();void run(async()=>{
       const result=await api<{message:string}>("/me/email/link","POST",{email});setNotice(result.message);
     });}}>

@@ -6,6 +6,17 @@ import type { Config } from "./config.js";
 import { one, audit } from "./db.js";
 import { ensure, hash, secret, cookie, equal } from "./common.js";
 
+export const accountEmail = z.string().trim().max(254).email().transform(value => value.toLowerCase());
+
+export async function checkAccountEmail(db: PoolClient, value: string | null, userId?: string): Promise<string> {
+  const parsed = accountEmail.safeParse(value);
+  ensure(parsed.success, 409, "VERIFIED_EMAIL_REQUIRED", "로그인 제공자에서 인증한 이메일이 필요합니다. 이메일 회원가입도 이용할 수 있습니다.");
+  const email = parsed.data;
+  const taken = await one(db, "SELECT 1 FROM users WHERE account_email=$1 AND status<>'withdrawn' AND id IS DISTINCT FROM $2::uuid", [email, userId ?? null]);
+  ensure(!taken, 409, "IDENTITY_IN_USE", "이미 사용 중인 이메일입니다. 기존 계정으로 로그인한 뒤 로그인 수단을 연결해 주세요.");
+  return email;
+}
+
 export interface Actor {
   id: string;
   status: string;
@@ -89,8 +100,8 @@ export async function actorByHash(
   };
 }
 export async function userView(db: PoolClient, a: Actor): Promise<object> {
-  const names = await one<{ creator_name: string | null; profile_name: string | null }>(
-    db, "SELECT creator_name,profile_name FROM users WHERE id=$1", [a.id],
+  const names = await one<{ creator_name: string | null; profile_name: string | null; account_email: string | null }>(
+    db, "SELECT creator_name,profile_name,account_email FROM users WHERE id=$1", [a.id],
   );
   const providers = (
     await db.query<{ provider: string }>(
@@ -100,7 +111,7 @@ export async function userView(db: PoolClient, a: Actor): Promise<object> {
   ).rows.map((r) => r.provider);
   return {
     id: a.id,
-    emailAddress: (await one<{subject:string}>(db, "SELECT subject FROM identities WHERE user_id=$1 AND provider='email'", [a.id]))?.subject,
+    emailAddress: names?.account_email ?? undefined,
     status: a.status,
     operator: a.operator,
     developer: a.developer,
@@ -165,14 +176,21 @@ export async function resolveIdentity(
   provider: string,
   subject: string,
   ageConfirmed: boolean,
+  verifiedEmail: string | null,
   operator = false,
 ): Promise<string> {
-  const identity = await one<{ user_id: string; status: string }>(
+  const identity = await one<{ user_id: string; status: string; account_email: string | null }>(
     db,
-    "SELECT i.user_id,u.status FROM identities i JOIN users u ON u.id=i.user_id WHERE i.provider=$1 AND i.subject=$2",
+    "SELECT i.user_id,u.status,u.account_email FROM identities i JOIN users u ON u.id=i.user_id WHERE i.provider=$1 AND i.subject=$2",
     [provider, subject],
   );
-  if (identity && identity.status !== "withdrawn") return identity.user_id;
+  if (identity && identity.status !== "withdrawn") {
+    if (!identity.account_email) {
+      const email = await checkAccountEmail(db, verifiedEmail, identity.user_id);
+      await db.query("UPDATE users SET account_email=$1 WHERE id=$2", [email, identity.user_id]);
+    }
+    return identity.user_id;
+  }
   ensure(
     ageConfirmed,
     409,
@@ -185,9 +203,10 @@ export async function resolveIdentity(
       subject,
     ]);
   const id = randomUUID();
+  const email = await checkAccountEmail(db, verifiedEmail);
   await db.query(
-    "INSERT INTO users(id,status,operator) VALUES($1,'active',$2)",
-    [id, operator],
+    "INSERT INTO users(id,status,operator,account_email) VALUES($1,'active',$2,$3)",
+    [id, operator, email],
   );
   await db.query(
     "INSERT INTO identities(provider,subject,user_id) VALUES($1,$2,$3)",
@@ -303,7 +322,7 @@ export async function nativeBinding(
 }
 export function providerConfig(
   provider: string,
-  cfg: Config,
+  cfg: Pick<Config, "webOrigin">,
 ): {
   clientId: string;
   clientSecret: string;
@@ -334,12 +353,12 @@ export function providerConfig(
         : "https://github.com/login/oauth/access_token",
   };
 }
-export async function oauthSubject(
+export async function oauthIdentity(
   provider: string,
   code: string,
   verifier: string,
-  cfg: Config,
-): Promise<string> {
+  cfg: Pick<Config, "webOrigin">,
+): Promise<{ subject: string; verifiedEmail: () => Promise<string | null> }> {
   const p = providerConfig(provider, cfg);
   const response = await fetch(p.token, {
     method: "POST",
@@ -376,9 +395,34 @@ export async function oauthSubject(
   );
   ensure(identity.ok, 502, "PROVIDER_FAILED");
   const value: unknown = await identity.json();
-  return provider === "google"
-    ? z.object({ sub: z.string().min(1) }).parse(value).sub
-    : String(z.object({ id: z.number().int().positive() }).parse(value).id);
+  if (provider === "google") {
+    const info = z.object({
+      sub: z.string().min(1),
+      email: z.string().optional(),
+      email_verified: z.boolean().optional(),
+    }).parse(value);
+    return { subject: info.sub, verifiedEmail: async () => info.email_verified ? info.email ?? null : null };
+  }
+  const subject = String(z.object({id:z.number().int().positive()}).parse(value).id);
+  return {
+    subject,
+    verifiedEmail: async () => {
+      let fallback: string | null = null;
+      for (let page = 1; ; page++) {
+        const response = await fetch(`https://api.github.com/user/emails?per_page=100&page=${page}`, {
+          headers: { Authorization: `Bearer ${data.access_token}`, Accept: "application/vnd.github+json", "User-Agent": "zm-os-local-trial" },
+          signal: AbortSignal.timeout(10_000),
+        });
+        ensure(response.ok, 502, "PROVIDER_FAILED");
+        const rows = z.array(z.object({email:z.string(),primary:z.boolean(),verified:z.boolean()})).parse(await response.json());
+        const verified = rows.filter(row => row.verified && accountEmail.safeParse(row.email).success);
+        const primary = verified.find(row => row.primary);
+        if (primary) return primary.email;
+        fallback ??= verified[0]?.email ?? null;
+        if (!response.headers.get("link")?.includes('rel="next"')) return fallback;
+      }
+    },
+  };
 }
 export function challenge(verifier: string): string {
   return createHash("sha256").update(verifier).digest("base64url");

@@ -88,6 +88,13 @@ UPDATE developers SET reason='' WHERE reason IS NULL;
 ALTER TABLE developers ALTER COLUMN reason SET DEFAULT '';
 ALTER TABLE developers ALTER COLUMN reason SET NOT NULL;
 -- Verified email credentials share the existing identity/session model.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_email text
+ CHECK (account_email = lower(trim(account_email)) AND length(account_email) <= 254
+        AND account_email ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$');
+ALTER TABLE enrollment_proofs ADD COLUMN IF NOT EXISTS verified_email text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_live_email ON users(account_email) WHERE status <> 'withdrawn';
+UPDATE users u SET account_email=lower(i.subject) FROM identities i
+ WHERE u.id=i.user_id AND i.provider='email' AND u.account_email IS NULL AND u.status<>'withdrawn';
 ALTER TABLE identities DROP CONSTRAINT IF EXISTS identities_provider_check;
 ALTER TABLE identities ADD CONSTRAINT identities_provider_check CHECK(provider IN ('google','github','email'));
 CREATE TABLE IF NOT EXISTS email_credentials (

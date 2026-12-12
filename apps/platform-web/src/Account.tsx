@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { checkCreatorName, type UserView, type WithdrawalPreview } from "@zm/platform-contracts";
+import { checkCreatorName, trialAccountEmail, type UserView, type WithdrawalPreview } from "@zm/platform-contracts";
 import { api, errorMessage } from "./api";
 import { Field, FormSection, SectionTitle } from "./components";
 import { label, type RunAction } from "./types";
@@ -22,12 +22,13 @@ export function Enrollment({
   const [proof, setProof] = useState<{
     required: boolean;
     provider: string;
+    email: string | null;
   } | null>(null);
   const [error, setError] = useState("");
   const [age, setAge] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    void api<{ required: boolean; provider: string }>("/enrollment")
+    void api<{ required: boolean; provider: string; email: string | null }>("/enrollment")
       .then(setProof)
       .catch((e) => setError(errorMessage(e)));
   }, []);
@@ -75,8 +76,7 @@ export function Enrollment({
           }}
         >
           <p>
-            {proof.provider} 인증을 확인했습니다. 생년월일이나 실명은 추가로
-            수집하지 않습니다.
+            {proof.provider}에서 인증한 계정 이메일은 <strong>{proof.email}</strong>입니다.
           </p>
           <label className="check">
             <input
@@ -218,7 +218,7 @@ export function Account({
           <EmailSignIn busy={busy} run={run} mailboxUrl={mailboxUrl}/>
           <FormSection title="Google 또는 GitHub로 시작">
             <p>
-              처음 가입할 때 만 19세 이상 이용 조건을 확인합니다. 이름과
+              가입할 때 제공자가 인증한 이메일을 계정 ID로 사용하고 만 19세 이상 이용 조건을 확인합니다. 이름과
               이메일은 인앱에 전달하지 않습니다.
             </p>
             <div className="stack">
@@ -255,9 +255,9 @@ export function Account({
                     value={subject}
                     onChange={(e) => setSubject(e.target.value)}
                   >
-                    <option value="alice">alice · 일반 사용자</option>
-                    <option value="bob">bob · 별도 사용자</option>
-                    <option value="owner">owner · 운영자</option>
+                    <option value="alice">{trialAccountEmail("alice", provider)} · 일반 사용자</option>
+                    <option value="bob">{trialAccountEmail("bob", provider)} · 별도 사용자</option>
+                    <option value="owner">{trialAccountEmail("owner", provider)} · 운영자</option>
                   </select>
                 </Field>
                 <Field label="모의 로그인 제공자">
@@ -370,9 +370,9 @@ export function Account({
                           value={subject}
                           onChange={(e) => setSubject(e.target.value)}
                         >
-                          <option value="alice">alice</option>
-                          <option value="bob">bob</option>
-                          <option value="owner">owner</option>
+                          <option value="alice">{trialAccountEmail("alice", item)}</option>
+                          <option value="bob">{trialAccountEmail("bob", item)}</option>
+                          <option value="owner">{trialAccountEmail("owner", item)}</option>
                         </select>
                       </label>
                       <button disabled={busy}>모의 {item} 연결</button>

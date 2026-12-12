@@ -4,8 +4,8 @@
 
 로컬 실행에는 Node.js 24, pnpm과 Docker가 필요하다. 아래 [실행](#실행) 절의 1~3단계로 서버를 시작한다. 커뮤니티 웹과 Admin 웹은 각각 React 19·TypeScript·Vite 7로 빌드하며, 같은 NestJS 11·Express 5 API와 PostgreSQL 17을 사용한다.
 
-1. 일반 창에서 `http://localhost:4300/profile`을 열고 ‘로그인하고 프로필 열기’를 누른다. 모의 로그인에서 일반 회원 `alice`를 선택한 뒤 활동명을 저장한다.
-2. 시크릿 창에서 `http://localhost:4300/admin/`을 열고 운영자 `owner`로 모의 로그인한다. ‘회원 조회와 이용 정지’에서 방금 저장한 활동명을 찾아 회원 ID를 확인한다.
+1. 일반 창에서 `http://localhost:4300/profile`을 열고 ‘로그인하고 프로필 열기’를 누른다. 모의 Google 로그인에서 일반 회원 `alice@test.com`을 선택한 뒤 활동명을 저장한다.
+2. 시크릿 창에서 `http://localhost:4300/admin/`을 열고 ‘이메일로 로그인’에서 `admin@test.com`과 개발용 비밀번호를 입력한다. ‘회원 조회와 이용 정지’에서 회원의 계정 이메일 또는 방금 저장한 활동명을 찾는다. `pnpm platform:setup`과 `pnpm platform:dev`는 로컬 시험 모드에서 이 운영자를 준비한다. 이미 설정한 비밀번호는 유지한다.
 3. 일반 창에서 활동명을 바꾼 뒤 시크릿 창에서 새 활동명으로 검색한다. 같은 회원 ID에 새 이름이 나오면 두 화면이 같은 회원을 읽은 것이다. 일반 창에서 Admin 주소를 열면 운영자 전용 안내가 나온다.
 
 두 창에 같은 계정이 보이면 일반 창과 시크릿 창을 구분해 각각 다시 로그인한다. 화면이나 요청이 실패하면 `http://localhost:4300/v1/health`에서 서버 응답과 `testAuth` 값을 확인한다. 요청과 응답 형식은 [로컬 시험 API 계약](platform-api-trial.md)에 있다.

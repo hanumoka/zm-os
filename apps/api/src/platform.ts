@@ -11,6 +11,7 @@ import {
   appTypeSchema,
   checkCreatorName,
   profileNameSchema,
+  trialAccountEmail,
   gameVersionInputSchema,
   GAME_ENTRY,
   GAME_IMAGE_TYPES,
@@ -64,7 +65,8 @@ import {
   recentAuth,
   testLoginSchema,
   providerConfig,
-  oauthSubject,
+  oauthIdentity,
+  checkAccountEmail,
   challenge,
   nativeReturn,
   nativeBinding,
@@ -574,6 +576,7 @@ export class Platform {
           data.provider,
           `trial:${data.subject}`,
           data.ageConfirmed,
+          trialAccountEmail(data.subject, data.provider),
           data.subject === "owner",
         );
         const user = await one<{ status: string }>(
@@ -696,7 +699,9 @@ export class Platform {
           client_id: providerCfg.clientId,
           redirect_uri: providerCfg.callback,
           response_type: "code",
-          scope: provider === "google" ? "openid" : "read:user",
+          scope: intent === "signin"
+            ? (provider === "google" ? "openid email" : "read:user user:email")
+            : (provider === "google" ? "openid" : "read:user"),
           state,
           code_challenge: challenge(verifier),
           code_challenge_method: "S256",
@@ -720,7 +725,7 @@ export class Platform {
           [hash(state), provider],
         );
         ensure(entry, 401, "OAUTH_STATE_INVALID");
-        const subject = await oauthSubject(
+        const { subject, verifiedEmail } = await oauthIdentity(
           provider,
           z.string().max(2048).parse(req.query.code),
           entry.verifier,
@@ -773,16 +778,17 @@ export class Platform {
           );
           return undefined;
         }
-        const identity = await one<{ user_id: string; status: string }>(
+        const identity = await one<{ user_id: string; status: string; account_email: string | null }>(
           db,
-          "SELECT i.user_id,u.status FROM identities i JOIN users u ON u.id=i.user_id WHERE provider=$1 AND subject=$2",
+          "SELECT i.user_id,u.status,u.account_email FROM identities i JOIN users u ON u.id=i.user_id WHERE provider=$1 AND subject=$2",
           [provider, subject],
         );
         if (!identity || identity.status === "withdrawn") {
+          const email = await checkAccountEmail(db, await verifiedEmail());
           const proof = secret();
           await db.query(
-            "INSERT INTO enrollment_proofs(hash,provider,subject,native_challenge,expires_at) VALUES($1,$2,$3,$4,now()+interval '5 minutes')",
-            [hash(proof), provider, subject, entry.native_challenge],
+            "INSERT INTO enrollment_proofs(hash,provider,subject,native_challenge,verified_email,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '5 minutes')",
+            [hash(proof), provider, subject, entry.native_challenge, email],
           );
           res.cookie("zm_enrollment", proof, {
             httpOnly: true,
@@ -793,6 +799,10 @@ export class Platform {
           });
           redirect(`${this.cfg.webOrigin}/?enrollment=required`);
           return undefined;
+        }
+        if (!identity.account_email) {
+          const email = await checkAccountEmail(db, await verifiedEmail(), identity.user_id);
+          await db.query("UPDATE users SET account_email=$1 WHERE id=$2", [email, identity.user_id]);
         }
         if (entry.native_challenge)
           redirect(
@@ -819,14 +829,15 @@ export class Platform {
       const proof = await one<{
         provider: string;
         subject: string;
+        verified_email: string | null;
         native_challenge: string | null;
       }>(
         db,
-        "SELECT provider,subject,native_challenge FROM enrollment_proofs WHERE hash=$1 AND expires_at>now()",
+        "SELECT provider,subject,native_challenge,verified_email FROM enrollment_proofs WHERE hash=$1 AND expires_at>now()",
         [hash(cookie(req, "zm_enrollment"))],
       );
       ensure(proof, 401, "ENROLLMENT_PROOF_REQUIRED");
-      if (method === "GET") return { required: true, provider: proof.provider };
+      if (method === "GET") return { required: true, provider: proof.provider, email: proof.verified_email };
       if (method === "POST") {
         z.object({ ageConfirmed: z.literal(true) })
           .strict()
@@ -836,6 +847,7 @@ export class Platform {
           proof.provider,
           proof.subject,
           true,
+          proof.verified_email,
         );
         await db.query("DELETE FROM enrollment_proofs WHERE hash=$1", [
           hash(cookie(req, "zm_enrollment")),

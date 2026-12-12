@@ -242,6 +242,7 @@ function MemberSuspensions({ self, revision, busy, run }: {
                         {member.id === self && <span className="muted">현재 계정</span>}
                       </header>
                       <p className="muted">ID {member.id}</p>
+                      {member.emailAddress && <p>계정 이메일 {member.emailAddress}</p>}
                       {member.creatorName && <p>게임 제작자 이름 {member.creatorName}</p>}
                       {member.suspendReason && <p>정지 사유: <span className="preserve-lines">{member.suspendReason}</span></p>}
                       {member.id !== self && (

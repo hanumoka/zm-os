@@ -100,6 +100,7 @@ export async function operatorGames(
   });
 }
 interface MemberRow {
+  account_email: string | null;
   id: string;
   profile_name: string | null;
   status: "active" | "suspended";
@@ -116,11 +117,11 @@ export async function operatorMembers(
   const q = query.trim().slice(0, 200);
   const rows = (
     await db.query<MemberRow>(
-      `SELECT u.id,u.status,u.operator,u.creator_name,u.profile_name FROM users u
+      `SELECT u.id,u.status,u.operator,u.creator_name,u.profile_name,u.account_email FROM users u
        WHERE u.status<>'withdrawn' AND ($1='' OR u.id::text=lower($1)
          OR strpos(lower(COALESCE(u.creator_name,'')),lower($1))>0
          OR strpos(lower(COALESCE(u.profile_name,'')),lower($1))>0
-         OR EXISTS(SELECT 1 FROM identities i WHERE i.user_id=u.id AND i.provider='email' AND lower(i.subject)=lower($1)))
+         OR u.account_email=lower($1))
        ORDER BY u.created_at,u.id LIMIT ${SEARCH_LIMIT}`,
       [q],
     )
@@ -133,6 +134,7 @@ export async function operatorMembers(
       status: row.status,
       operator: row.operator,
       profileName: row.profile_name,
+      emailAddress: row.account_email,
       creatorName: row.creator_name,
       suspendReason:
         row.status === "suspended"

@@ -83,6 +83,24 @@ test('PostgreSQL + 실제 HTTP 정책 및 실패 경계 (실제 OAuth 네트워�
       assert.equal((await alice.call('/developer/apps','POST',{name:'unauthorized'},{'x-csrf-token':'wrong'})).status,403);
       assert.equal((await guest.call('/test/login','POST',{subject:'owner',provider:'google',ageConfirmed:true},{origin:'null'})).status,403);
     });
+    await t.test('가입 시 인증한 이메일을 한 회원만 사용하고 운영자는 그 주소로 조회한다', async () => {
+      assert.equal(ownerUser.emailAddress, 'admin@test.com');
+      assert.equal(aliceUser.emailAddress, 'alice@test.com');
+      const matches = await owner.ok<Array<{id:string; emailAddress:string}>>('/operator/members?q=ALICE%40TEST.COM');
+      assert.deepEqual(matches.map(member => [member.id, member.emailAddress]), [[aliceUser.id, aliceUser.emailAddress]]);
+      async function enroll(subject: string, email: string | null) {
+        const proof = secret();
+        await db.pool.query("INSERT INTO enrollment_proofs(hash,provider,subject,verified_email,expires_at) VALUES($1,'google',$2,$3,now()+interval '1 minute')", [hash(proof),subject,email]);
+        const client = new Client(base);
+        client.cookie = 'zm_enrollment=' + proof;
+        return client.call('/enrollment','POST',{ageConfirmed:true});
+      }
+      assert.equal((await enroll('missing-email', null)).data.code,'VERIFIED_EMAIL_REQUIRED');
+      assert.equal((await enroll('different-identity','ALICE@TEST.COM')).data.code,'IDENTITY_IN_USE');
+      assert.equal((await enroll('verified-member','Verified@Example.Test')).status,200);
+      const enrolled = await owner.ok<Array<{emailAddress:string}>>('/operator/members?q=verified%40example.test');
+      assert.equal(enrolled[0]?.emailAddress,'verified@example.test');
+    });
     await t.test('개발자 승인 없이 정상 회원이 본인 게임 등록·버전 제출 (DEC-0180)',async()=>{
       assert.equal((await alice.ok<UserView>('/me')).developer,false);
       assert.equal((await guest.call('/developer/apps','POST',{name:'방문자 등록'})).status,401);

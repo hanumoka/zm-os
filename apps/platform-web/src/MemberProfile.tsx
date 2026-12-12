@@ -14,6 +14,7 @@ export function MemberProfile({ user, ready, busy, run }: {
   const name = draft ?? user.profileName ?? "";
   return <section className="member-profile">
     <SectionTitle title="내 프로필" />
+    {user.emailAddress && <p>계정 이메일 <strong>{user.emailAddress}</strong></p>}
     <p>현재 활동명 <strong>{user.profileName ?? "미설정"}</strong></p>
     <form onSubmit={event => {
       event.preventDefault();

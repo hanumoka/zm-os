@@ -4,12 +4,11 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import type { Config } from "./config.js";
 import { Database, one, audit } from "./db.js";
-import { actor, issueSession, recentAuth, resolveIdentity, revokePendingIdentityProofs, type Actor } from "./auth.js";
+import { accountEmail as address, actor, checkAccountEmail, issueSession, recentAuth, resolveIdentity, revokePendingIdentityProofs, type Actor } from "./auth.js";
 import { ensure, hash, secret, cookie } from "./common.js";
 import { hashPassword, passwordInput, verifyPassword } from "./password.js";
 import { captureMail } from "./mail.js";
 
-const address = z.string().trim().max(254).email().transform(value => value.toLowerCase());
 const proof = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const requestResult = { message: "처리 가능한 이메일 주소라면 안내 메일을 보냈습니다. 메일함을 확인해 주세요." };
 interface Credential { user_id: string; password_hash: string; status: string }
@@ -76,7 +75,8 @@ export class EmailAuth {
           if (path === "/auth/email/reset/request") {
             if (existing && existing.status !== "withdrawn") await this.challenge(db,"reset",input.email,files,undefined,existing.user_id);
           } else if (!existing || existing.status === "withdrawn") {
-            await this.challenge(db,a ? "link" : "signup",input.email,files,a);
+            const taken = await one(db, "SELECT 1 FROM users WHERE account_email=$1 AND status<>'withdrawn' AND id IS DISTINCT FROM $2::uuid", [input.email,a?.id ?? null]);
+            if (!taken) await this.challenge(db,a ? "link" : "signup",input.email,files,a);
           }
           return requestResult;
         });
@@ -109,8 +109,10 @@ export class EmailAuth {
               ensure(a.id===entry.user_id && a.sessionHash===entry.source_session,403,"EMAIL_LINK_SESSION_CHANGED","연결을 요청한 계정과 브라우저에서 다시 인증해 주세요.");
               ensure(!await one(db,"SELECT 1 FROM identities WHERE user_id=$1 AND provider='email'",[a.id]),409,"PROVIDER_ALREADY_LINKED");
               userId = a.id;
+              const email = await checkAccountEmail(db, entry.email, userId);
+              await db.query("UPDATE users SET account_email=$1 WHERE id=$2", [email,userId]);
               await db.query("INSERT INTO identities(provider,subject,user_id) VALUES('email',$1,$2)",[entry.email,userId]);
-            } else userId = await resolveIdentity(db,"email",entry.email,true);
+            } else userId = await resolveIdentity(db,"email",entry.email,true,entry.email);
             await db.query("INSERT INTO email_credentials(user_id,password_hash) VALUES($1,$2)",[userId,passwordHash]);
             await audit(db,userId,entry.purpose==="link" ? "identity.linked" : "email.verified",userId,{provider:"email"});
           }
