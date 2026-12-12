@@ -30,4 +30,4 @@
 
 ## 시험
 
-`pnpm --filter @zm/platform-web test`는 동기화 순서·충돌·응답 소실·계정 전환·창 상태를 확인한다. `node scripts/platform-web-check.mjs workspace`는 독립 DB와 두 브라우저에서 실제 UI를 검증한다. `ZM_RECOVERY_INTEGRATION=1 pnpm test:recovery`는 도구가 만든 별도 DB·파일만 백업·복원한다. 운영 DB 초기화 명령으로 대체하지 않는다.
+`pnpm --filter @zm/client-web test`는 동기화 순서·충돌·응답 소실·계정 전환·창 상태를 확인한다. `node scripts/platform-web-check.mjs workspace`는 독립 DB와 두 브라우저에서 실제 UI를 검증한다. `ZM_RECOVERY_INTEGRATION=1 pnpm test:recovery`는 도구가 만든 별도 DB·파일만 백업·복원한다. 운영 DB 초기화 명령으로 대체하지 않는다.

@@ -1,6 +1,16 @@
 # zm-os
 
-**2026-11-02: 웹을 먼저 완성하고 Android 구현·검증은 이후에 진행합니다.** 현재 대상은 `apps/platform-web`·`apps/api`·`apps/worker`와 SDK·CLI입니다. 기존 `apps/android` 코드와 시험 기록은 보존합니다. 웹의 실제 OAuth 및 남은 인수 조건은 [웹 완료 검증 목록](docs/01-architecture/web-completion-checklist.md)에서 확인합니다. 기존 POC와 실행 명령을 구분하며 웹 완료나 공개 운영 준비가 끝났다는 뜻은 아닙니다.
+하나의 pnpm 워크스페이스에서 [React 앱 세 개와 NestJS API 한 개](docs/02-decisions/adr-0050-separate-web-apps.md)를 개발합니다. 웹을 먼저 완성하고 Android 구현·검증은 이후에 진행합니다. 실제 OAuth 및 남은 인수 조건은 [웹 완료 검증 목록](docs/01-architecture/web-completion-checklist.md)에서 확인합니다.
+
+| 앱 | 로컬 통합 주소 | 별도 빌드 |
+|---|---|---|
+| `apps/client-web` | [클라이언트](http://localhost:4300/) | `pnpm --filter @zm/client-web build` |
+| `apps/admin-web` | [운영 Admin](http://localhost:4300/admin/) | `pnpm --filter @zm/admin-web build` |
+| `apps/dev-admin-web` | [개발 문서](http://localhost:4300/dev-admin) | `pnpm --filter @zm/dev-admin-web build` |
+
+서비스 API는 `apps/api`, 백그라운드 작업은 `apps/worker`에서 실행합니다. 웹 세 개만 시작하려면 의존성을 설치한 뒤 `pnpm web:dev`를 실행합니다. [개발 문서](docs/01-architecture/dev-admin.md)는 데이터베이스 없이 따로 열 수 있습니다.
+
+## 서비스와 웹 함께 실행
 
 ```bash
 pnpm install

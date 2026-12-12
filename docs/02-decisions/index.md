@@ -1,5 +1,7 @@
 # ADR Index
 
+2026-12-12에 [ADR-0050 — 세 웹의 독립 빌드와 공통 API](adr-0050-separate-web-apps.md)를 추가했다.
+
 2026-11-06 추가: [ADR-0047 — WebAssembly 게임과 Store 배포 예제](0047-wasm-freedoom-store-example.md). 기존 격리를 유지하며 Wasm 실행과 Freedoom 단일 레벨의 일반 개발자 배포를 검증한다.
 
 2026-11-05 추가: [ADR-0046 — 앱별 개인 서버 저장과 메모 앱](0046-personal-server-storage.md). cloud SDK·PostgreSQL 저장·기존 메모 이전·충돌·삭제를 추가한다.

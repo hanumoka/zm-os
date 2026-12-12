@@ -69,7 +69,9 @@
 
 | 구분 | 구현 | 책임 |
 |---|---|---|
-| 웹 FE | React + Vite, `apps/platform-web` | Store·계정·개발자·운영자·격리된 앱 실행 |
+| 클라이언트 | React + Vite, `apps/client-web` | 게임 탐색, 회원 계정, 작품 관리와 격리된 실행 |
+| 운영 Admin | React + Vite, `apps/admin-web` | 같은 세션과 API를 사용해 회원과 작품을 관리 |
+| Dev Admin | React + Vite, `apps/dev-admin-web` | [개발 문서](dev-admin.md) 읽기 |
 | Android FE | Expo + React Native WebView, `apps/android` | 신뢰 웹 호스트, 외부 브라우저 인증·단회 복귀 연결 |
 | BE | TypeScript + NestJS, `apps/api` | 권한·동의·버전·검수·공개·사용자별 실행·탈퇴 |
 | 작업 프로세스 | `apps/worker` | ZIP 검사·불변 파일 준비·프로필 및 개인 저장 삭제 작업 |
@@ -117,11 +119,11 @@ Android 시험 환경은 [Android 안내](../../apps/android/README.md)를 따�
 
 ## 독립 웹 흐름 시험
 
-전제: `pnpm install`과 `pnpm platform:setup`, 웹 14600·API 14610·자산 14611·개발 메일함 14612 포트가 비어 있어야 한다. 기본 브라우저는 Windows의 Edge이며 Linux에서는 `pnpm --filter @zm/platform-web exec playwright install --with-deps chromium` 후 `PLAYWRIGHT_CHANNEL=chromium`을 환경변수로 지정한다.
+전제: `pnpm install`과 `pnpm platform:setup`, 클라이언트 14600·Admin 14602·API 14610·자산 14611·개발 메일함 14612 포트가 비어 있어야 한다. 기본 브라우저는 Windows의 Edge이며 Linux에서는 `pnpm --filter @zm/client-web exec playwright install --with-deps chromium` 후 `PLAYWRIGHT_CHANNEL=chromium`을 환경변수로 지정한다.
 
 1. `pnpm test:web-flows`를 실행한다. 부분 확인은 `node scripts/platform-web-check.mjs` 뒤에 `external-deletion`, `moderation`, `runner-lifecycle`, `desktop`, `desktop-icons`, `email-auth` 중 하나를 지정한다.
 2. 도구는 trial 컨테이너의 소유 label을 확인하고 무작위 `zmwebui_` DB·임시 파일·자기 서버를 만든다. 기존 `zmtrial`·`.trial/files`를 초기화하지 않는다. 외부 삭제 8개·검수 표본 5개·실행 화면 2개 확인을 같은 전용 환경에서 실행한다. 마지막 시험은 실제 FE와 합성 HTTP 응답으로 초기 실행 40회와 후속 문서 이동을 확인한다.
-3. `apps/platform-web/e2e-out/`의 실행별 `result.json`과 스크린샷을 확인한다. 조회 자격은 스크린샷에서 가리고 원문 오류 로그를 출력하지 않는다. CI는 결과 JSON만 보관한다.
+3. `apps/client-web/e2e-out/`의 실행별 `result.json`과 스크린샷을 확인한다. 조회 자격은 스크린샷에서 가리고 원문 오류 로그를 출력하지 않는다. CI는 결과 JSON만 보관한다.
 
 완료 확인: 명령 exit 0, 각 실행 결과의 `completed:true`, 브라우저 오류 0, 자기 자원 정리 안내를 확인한다. 브라우저 표본은 모의 소셜 로그인·로컬 이메일 인증 또는 합성 응답을 사용하며 실제 OAuth·운영 앱 검수·실제 외부 삭제를 대신하지 않는다.
 
