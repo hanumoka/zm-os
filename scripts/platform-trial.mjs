@@ -100,10 +100,12 @@ if (inspect.status === 0) {
   if (result.status !== 0) throw new Error("시험 DB 시작 실패");
 }
 let ready = false;
+// PostgreSQL's initialization server accepts local sockets before TCP is available.
+// Wait for the final server that the API and seed process can connect to.
 for (let n = 0; n < 40; n++) {
   const check = spawnSync(
     "docker",
-    ["exec", container, "pg_isready", "-U", "zmtrial", "-d", "zmtrial"],
+    ["exec", container, "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "zmtrial", "-d", "zmtrial"],
     { stdio: "ignore", windowsHide: true },
   );
   if (check.status === 0) {
