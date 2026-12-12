@@ -4,7 +4,10 @@ import { useEffect, useRef, useState } from "react";
  * Client routes share index.html. The admin web has its own document at /admin/.
  * The virtual-OS desktop stays at `/desktop` until it is removed.
  */
+export const previewPages = ["home", "logs", "studios", "recruit", "board", "saved", "design", "projects"] as const;
+export type PreviewPage = (typeof previewPages)[number];
 export type Route =
+  | { name: "preview"; page: PreviewPage }
   | { name: "list" }
   | { name: "game"; id: string }
   | { name: "play"; id: string }
@@ -29,6 +32,10 @@ export function parseRoute(pathname: string, search = ""): Route {
   const parts = pathname.split("/").filter(Boolean);
   const id = parts[1] ?? "";
   if (parts.length === 0) return { name: "list" };
+  if (parts[0] === "preview" && parts.length <= 2) {
+    const page = previewPages.find(key => key === (id || "home"));
+    if (page) return { name: "preview", page };
+  }
   if (parts[0] === "desktop" && parts.length === 1) return { name: "desktop" };
   if (parts[0] === "login" && parts.length === 1)
     return { name: "login", next: safeNext(new URLSearchParams(search).get("next")) };
@@ -49,6 +56,8 @@ export function parseRoute(pathname: string, search = ""): Route {
   return { name: "not-found" };
 }
 export const paths = {
+  preview: (page: PreviewPage = "home"): string => page === "home" ? "/preview" : "/preview/" + page,
+  adminPreview: (page = "overview"): string => "/admin/?preview=" + encodeURIComponent(page),
   list: (): string => "/",
   game: (id: string): string => `/games/${encodeURIComponent(id)}`,
   play: (id: string): string => `/games/${encodeURIComponent(id)}/play`,

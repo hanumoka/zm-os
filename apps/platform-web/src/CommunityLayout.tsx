@@ -28,11 +28,12 @@ export function CommunityLayout({
     <div className="community">
       <a className="skip-link" href="#community-main">본문으로 건너뛰기</a>
       <header className="community-header">
-        <Link to={paths.list()} className="community-logo">zm-os</Link>
+        <Link to={paths.list()} className="community-logo"><img src="/showcase/mark.png" alt="" />zm-os</Link>
         <nav aria-label="영역">
           <Link to={paths.list()} ariaCurrent={inGames}>게임</Link>
         </nav>
         <div className="community-account">
+          <Link to={paths.preview()}>새 화면 미리보기</Link>
           {busy && <span role="status" className="muted">처리 중…</span>}
           {!ready ? null : user ? (
             <>

@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRoute, paths, safeNext } from "../src/router.tsx";
+import { parseRoute, paths, previewPages, safeNext } from "../src/router.tsx";
+
+test("시안의 각 메뉴 주소를 직접 열 수 있고 운영 웹은 별도 문서로 이동한다", () => {
+  for (const page of previewPages)
+    assert.deepEqual(parseRoute(paths.preview(page)), { name: "preview", page });
+  assert.deepEqual(parseRoute("/preview/unknown"), { name: "not-found" });
+  assert.deepEqual(parseRoute("/preview/logs/more"), { name: "not-found" });
+  assert.equal(paths.adminPreview("members"), "/admin/?preview=members");
+  assert.equal(paths.admin(), "/admin/");
+});
 
 test("커뮤니티 화면 경로: 첫 화면은 게임 목록, 바탕화면은 /desktop (DEC-0279)", () => {
   assert.deepEqual(parseRoute("/"), { name: "list" });

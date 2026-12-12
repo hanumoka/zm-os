@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { AppSessionView, UserView, WindowLayout, SavedWindow } from "@zm/platform-contracts";
 import { api, ApiError, errorMessage, setCsrf } from "./api";
 import { Store } from "./Store";
@@ -20,6 +20,7 @@ import { MyGames } from "./MyGames";
 import { GameUpload } from "./GameUpload";
 import { MemberProfile } from "./MemberProfile";
 import { Link, navigate, paths, rememberReturn, takeReturn, useRoute } from "./router";
+const Preview = lazy(() => import("./preview/Preview"));
 
 /**
  * Page shell. The game community screens are the first screen (zm-docs DEC-0279); the virtual-OS
@@ -235,6 +236,10 @@ export function App(): React.JSX.Element {
     {user?.status === "suspended" && <div className="notice error" role="alert">계정 이용이 정지되었습니다. 계정 안내와 탈퇴만 이용할 수 있습니다.</div>}
     {user?.requiresReauth && <div className="notice error" role="alert">계속 이용하려면 내 계정에서 재인증해 주세요. 이용 정지가 해제되어도 이전 실행 권한은 복구되지 않습니다.</div>}
   </>;
+  if (route.name === "preview")
+    return <Suspense fallback={<div className="zm" role="status">화면을 불러오는 중…</div>}>
+      <Preview page={route.page} user={user} />
+    </Suspense>;
   if (route.name === "play")
     return <div className="community-play">
       {(error || message) && <div className="community-play-notices">{notifications}</div>}

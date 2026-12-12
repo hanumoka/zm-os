@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { UserView } from "@zm/platform-contracts";
 import { api, ApiError, errorMessage, setCsrf } from "./api";
 import { OperatorPage } from "./OperatorPage";
+import { paths } from "./router";
 import type { RunAction } from "./types";
 import "./styles.css";
+import "./design.css";
+const AdminPreview = lazy(() => import("./preview/AdminPreview"));
 
 function Admin(): React.JSX.Element {
   const [user, setUser] = useState<UserView | null>(null);
@@ -60,8 +63,8 @@ function Admin(): React.JSX.Element {
   };
   return <div className="community">
     <a className="skip-link" href="#admin-main">본문으로 건너뛰기</a>
-    <header className="community-header"><a className="community-logo" href="/admin/">zm-os Admin</a>
-      <div className="community-account"><a href="/">클라이언트 웹</a>
+    <header className="community-header"><a className="community-logo" href="/admin/"><img src="/showcase/mark.png" alt="" />zm-os Admin</a>
+      <div className="community-account"><a href={paths.adminPreview()}>Admin 시안</a><a href="/">클라이언트 웹</a>
         {user && <button type="button" className="small" disabled={busy} onClick={() => void run(() => api("/logout", "POST", {}))}>로그아웃</button>}
       </div>
     </header>
@@ -73,4 +76,8 @@ function Admin(): React.JSX.Element {
   </div>;
 }
 
-createRoot(document.getElementById("root")!).render(<Admin />);
+const preview = new URLSearchParams(location.search).get("preview");
+createRoot(document.getElementById("root")!).render(preview === null ? <Admin /> :
+  <Suspense fallback={<div className="zm" role="status">화면을 불러오는 중…</div>}>
+    <AdminPreview page={preview} />
+  </Suspense>);
