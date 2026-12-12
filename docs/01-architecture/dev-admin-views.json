@@ -1,0 +1,107 @@
+{
+  "positions": [
+    [1, 2, 1],
+    [2, 2, 2],
+    [3, 1, 2],
+    [10, 3, 2],
+    [4, 2, 3],
+    [5, 1, 3],
+    [6, 3, 3],
+    [7, 2, 4],
+    [9, 1, 4],
+    [8, 3, 4],
+    [11, 2, 5]
+  ],
+  "links": [
+    [1, 2],
+    [1, 4],
+    [2, 3],
+    [2, 4],
+    [2, 10],
+    [4, 5],
+    [4, 6],
+    [4, 7],
+    [7, 9],
+    [7, 8],
+    [7, 11]
+  ],
+  "cases": [
+    {
+      "title": "스튜디오에 합류하기",
+      "source": "requirements",
+      "heading": "스튜디오에서 게임 한 편을 만드는 예",
+      "note": "기획 예시",
+      "steps": [
+        ["제작자", "데모와 모집 글 올리기"],
+        ["지원자", "데모 확인 후 합류하기"],
+        ["참여자", "작업 나누기"],
+        ["제작 팀", "다음 데모 공개하기"]
+      ]
+    },
+    {
+      "title": "회원 활동명 확인하기",
+      "source": "architecture",
+      "heading": "처음 직접 써 볼 기능",
+      "note": "구현 확인 절차",
+      "steps": [
+        ["회원", "활동명 저장하기"],
+        ["운영자", "같은 회원 조회하기"],
+        ["회원 · 운영자", "변경 결과와 접근 권한 확인하기"]
+      ]
+    },
+    {
+      "title": "데모 공개와 피드백",
+      "source": "architecture",
+      "heading": "모집부터 데모 공개까지",
+      "note": "기획 예시",
+      "steps": [
+        ["제작자 · 지원자", "팀 구성하기"],
+        ["개발 팀", "기능을 나눠 구현하기"],
+        ["개발 팀", "데모와 기여 기록 공개하기"],
+        ["플레이어 · 개발 팀", "피드백 전달과 재시험"]
+      ]
+    }
+  ],
+  "services": [
+    {
+      "label": "클라이언트 웹",
+      "tech": "React 19 · Vite 7",
+      "icon": "IconBrowser",
+      "path": "apps/platform-web/src/main.tsx",
+      "href": "/preview",
+      "body": "회원과 제작자가 게임을 탐색하고 자신의 프로필과 작품을 관리합니다. 커뮤니티 시안은 /preview에서 분리해 확인합니다."
+    },
+    {
+      "label": "Admin 웹",
+      "tech": "React 19 · Vite 7",
+      "icon": "IconLayoutSidebar",
+      "path": "apps/platform-web/src/admin-main.tsx",
+      "href": "/admin/",
+      "body": "운영자는 /admin/에서 회원과 게임을 관리합니다. 일반 회원과 같은 세션을 사용하고 운영자 권한은 서버가 확인합니다."
+    },
+    {
+      "label": "플랫폼 API",
+      "tech": "NestJS 11 · Express 5",
+      "icon": "IconServer",
+      "path": "apps/api/src/platform.ts",
+      "href": "#api",
+      "body": "두 웹의 /v1 요청을 받아 회원, 게임, 실행 세션과 운영 기능을 처리합니다. 계정과 권한을 검사하고 PostgreSQL에 상태를 기록합니다."
+    },
+    {
+      "label": "데이터베이스",
+      "tech": "PostgreSQL 17",
+      "icon": "IconDatabase",
+      "path": "apps/api/src/schema.sql",
+      "href": "#contracts",
+      "body": "회원과 인증 수단, 게임과 버전, 공개 상태, 백그라운드 작업 정보를 저장합니다. 계약 문서에서 데이터 구분과 미결 항목을 확인할 수 있습니다."
+    },
+    {
+      "label": "백그라운드 작업",
+      "tech": "Node.js · Worker",
+      "icon": "IconSettings",
+      "path": "apps/worker/src/main.ts",
+      "href": "#architecture/2",
+      "body": "웹 요청과 별도로 작업을 처리합니다. 데이터베이스에 기록된 작업을 읽어 게임 파일을 검증하고 처리 결과를 저장합니다."
+    }
+  ]
+}

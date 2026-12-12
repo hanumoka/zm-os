@@ -130,6 +130,7 @@ export default function Preview({ page, user }: { page: PreviewPage; user: UserV
       <span>zm-os</span><small>화면 시안 · 예시 데이터</small>
       <Link to={paths.preview("design")}>디자인 시스템</Link>
       <a href={paths.adminPreview()}>Admin 시안</a>
+      {["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) && <a href="/dev-admin">개발 문서</a>}
       <Link to={paths.list()}>실제 게임 목록</Link>
     </footer>
     {detail && <Details detail={detail} key={detail.type} open={open} close={() => open(null)} saved={saved} toggle={toggle} />}

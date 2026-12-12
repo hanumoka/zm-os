@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:http";
+import { library, serveLibrary } from "../dev-library.ts";
+import { domains, endpoints, planningSections, sections, sectionIndex, subsections } from "../src/dev-admin/model.ts";
+
+test("도메인 이름과 분류는 설계 표에서 가져오고 이후 절의 표를 섞지 않는다", () => {
+  const rows = domains([
+    "## 도메인 후보", "| 도메인 후보 | 설명 | 개념 |",
+    "| 1. 프로필 | 자신을 소개한다. | 이름, 분야 |",
+    "| 도메인 후보 | 설명 | 개념 |", "| 7. 게임 | 공개한다. | 작품 |",
+    "## 순서", "| 3. 새 표 | 다른 값 | 별개 |",
+  ].join("\n"));
+  assert.deepEqual(rows.map(r => [r.id, r.group]), [[1,0],[7,1]]);
+  assert.deepEqual(rows[0]?.concepts, ["이름", "분야"]);
+  assert.equal(sections("# 문서\n설명\n## 정책\n기준\n### 세부\n문장")[1]?.title, "정책");
+});
+
+test("제품 기획은 매니페스트와 이용 여정을 찾고 이전 자료를 제목 기준으로 분리한다", () => {
+  const body = [
+    "# zm-os 요구사항", "", "## 서비스 매니페스트", "목적", "### 대상", "제작자",
+    "## 스튜디오를 중심으로 한 재기획", "예시", "### 여정", "1. 준비", "2. 공개",
+    "## 추가할 주제", "설명", "## 게임 커뮤니티의 확정 범위", "예전 요구", "## 비목표", "예전 범위",
+  ].join("\n");
+  const { current, archive } = planningSections(body);
+  assert.deepEqual(current.map(s => s.key), ["manifest", "journey", undefined]);
+  assert.deepEqual(subsections(current[0]!.text), { lead: "목적", parts: [{ title: "대상", text: "제작자" }] });
+  assert.equal(subsections(current[1]!.text).parts[0]?.text, "1. 준비\n2. 공개");
+  assert.deepEqual(archive.map(s => s.index), [3,4]);
+  assert.equal(planningSections("## 첫 협업 요구사항\n예시").archive.length, 0);
+  assert.equal(sectionIndex(body, encodeURIComponent("스튜디오를-중심으로-한-재기획")), 1);
+  assert.equal(sectionIndex(body, encodeURIComponent("여정")), 1);
+  assert.equal(sectionIndex(body, "추가할-주제"), 2);
+  assert.equal(sectionIndex(body, "%E0%A4%A"), -1);
+});
+
+test("API 표에서 같은 경로의 설명과 행을 보존하고 복수 메서드와 구분 문자를 처리한다", () => {
+  const items = endpoints([
+    "| GET /me | 첫 설명 |", "| GET /me | 두 번째 설명 |", "| PUT 또는 DELETE /me/apps/:id | 변경 |",
+    "| POST /images?kind=cover\\|screen | type: 'A'|'B' |", "| (신고) | 지원하지 않음 |",
+  ].join("\n"));
+  assert.equal(items.length, 4);
+  assert.deepEqual(items[0]?.lines, [1, 2]);
+  assert.deepEqual(items[0]?.details, ["첫 설명", "두 번째 설명"]);
+  assert.equal(items[2]?.method, "DELETE");
+  assert.equal(items[3]?.path, "/images?kind=cover|screen");
+  assert.deepEqual(items[3]?.details, ["type: 'A'|'B'"]);
+});
+
+test("문서 저장 후 변경은 다음 조회에 반영하고 관련 없는 파일은 반환하지 않는다", async t => {
+  const root = await mkdtemp(join(tmpdir(), "zm-local-doc-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, "docs", "projects", "zm-os");
+  const dec = join(root, "docs", "governance", "decisions");
+  await mkdir(dir, { recursive: true });
+  await mkdir(dec, { recursive: true });
+  await writeFile(join(dir,"notes.md"), "다른 기록");
+  await writeFile(join(dec,"DEC-0001-zm-os-other.md"), "---\nprojects: [PRJ-000]\n---\n다른 프로젝트");
+  await writeFile(join(dec,"DEC-0002-zm-os-test.md"), "---\nprojects: [PRJ-003]\ntitle: 새 결정\n---\n결정 본문");
+  await writeFile(join(dir,"policies.md"), "# 정책\n처음");
+  const before = await library(root, root);
+  assert.deepEqual(before.docs.map(d => d.id), ["policies","DEC-0002"]);
+  assert.ok(before.missing.some(f => f.endsWith("architecture.md")));
+  await writeFile(join(dir,"policies.md"), "# 정책\n두 번째");
+  const after = await library(root, root);
+  assert.equal(after.docs[0]?.body, "# 정책\n두 번째");
+  assert.equal(after.docs[1]?.title, "새 결정");
+  const research = join(root, "docs", "research");
+  await mkdir(research);
+  await writeFile(join(research,"unrelated.md"), "다른 자료");
+  await writeFile(join(research,"2026-12-12-zm-os-product-planning.md"), "# 기획 자료\n공개 사례");
+  const added = await library(root, root);
+  assert.deepEqual(added.docs.map(d => d.id), ["policies","planning-guide","DEC-0002"]);
+});
+
+test("문서 조회는 로컬 동일 출처의 읽기 요청만 허용한다", async t => {
+  const server = createServer((req,res) => serveLibrary(req,res,() => res.writeHead(404).end()));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const url = "http://127.0.0.1:" + addr.port + "/dev-admin/library.json";
+  const headers = { "X-ZM-View": "dev-admin" };
+  assert.equal((await fetch(url)).status, 403);
+  assert.equal((await fetch(url, { headers, method: "POST" })).status, 403);
+  assert.equal((await fetch(url, { headers: { ...headers, Origin: "https://example.com" } })).status, 403);
+  const res = await fetch(url, { headers });
+  assert.equal(res.status, 200);
+  assert.ok(res.headers.get("cache-control")?.includes("no-store"));
+  const payload = await res.json();
+  assert.ok(payload.docs.some((d: {id: string}) => d.id === "api"));
+  assert.ok(payload.views.cases.length >= 3);
+  assert.equal(payload.views.services.length, 5);
+  const etag = res.headers.get("etag");
+  assert.ok(etag);
+  assert.equal((await fetch(url, { headers: { ...headers, "If-None-Match": etag } })).status, 304);
+});

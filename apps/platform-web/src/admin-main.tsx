@@ -65,6 +65,7 @@ function Admin(): React.JSX.Element {
     <a className="skip-link" href="#admin-main">본문으로 건너뛰기</a>
     <header className="community-header"><a className="community-logo" href="/admin/"><img src="/showcase/mark.png" alt="" />zm-os Admin</a>
       <div className="community-account"><a href={paths.adminPreview()}>Admin 시안</a><a href="/">클라이언트 웹</a>
+        {["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) && <a href="/dev-admin">개발 문서</a>}
         {user && <button type="button" className="small" disabled={busy} onClick={() => void run(() => api("/logout", "POST", {}))}>로그아웃</button>}
       </div>
     </header>

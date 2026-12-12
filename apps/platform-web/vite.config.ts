@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
+import { devLibrary } from "./dev-library";
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), devLibrary()],
   build: {
     rollupOptions: {
       input: [
