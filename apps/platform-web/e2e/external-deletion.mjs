@@ -390,7 +390,14 @@ try {
   releaseSession();
   step = "session-frame";
   await user.locator("iframe").waitFor();
+  // A visible iframe can still be loading its first document. Keep request
+  // interception stable until the external app has rendered its own UI.
+  const frame = user.frameLocator("iframe");
+  const connect = frame.getByRole("button", { name: "서버 연결", exact: true });
+  step = "external-app-ready";
+  await connect.waitFor({ state: "visible" });
   await user.unrouteAll({ behavior: "wait" });
+  step = "session-counts";
   counts.afterConsent = await readCounts();
   assert.deepEqual(counts.afterConsent, {
     app_users: 1,
@@ -408,9 +415,8 @@ try {
     mutations.filter((item) => item.path === "/v1/app-sessions").length,
     1,
   );
-  const frame = user.frameLocator("iframe");
   step = "external-login-button";
-  await frame.getByRole("button", { name: "서버 연결", exact: true }).click();
+  await connect.click();
   step = "external-user";
   await frame.getByText(/앱 사용자:/).waitFor();
   await frame
