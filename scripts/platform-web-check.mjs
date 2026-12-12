@@ -17,7 +17,8 @@ import { createServer as createNetServer } from 'node:net';
 
 async function main() {
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const apiRoot = join(root, 'apps/api'), webRoot = join(root, 'apps/platform-web');
+const apiRoot = join(root, 'apps/api'), webRoot = join(root, 'apps/client-web');
+const adminRoot = join(root, 'apps/admin-web');
 const apiRequire = createRequire(join(apiRoot, 'package.json'));
 const webRequire = createRequire(join(webRoot, 'package.json'));
 // community runs first: it covers the first-release game flow (zm-docs DEC-0274), and `all` stops
@@ -52,10 +53,11 @@ for (const target of targets) await lstat(join(webRoot, 'e2e', target));
 const label = spawnSync('docker', ['inspect', '--format', '{{index .Config.Labels "zm-os.trial"}}', 'zm-os-platform-trial-db'], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
 assert.equal(label.status, 0, '로컬 trial PostgreSQL 컨테이너가 필요합니다.');
 assert.equal(label.stdout.trim(), 'platform-rebuild', '소유 label이 다른 DB는 사용하지 않습니다.');
-const local = JSON.parse(await readFile(join(root, '.trial/config.json'), 'utf8'));
+// A clean worktree can reuse the owned trial container without copying its credentials.
+const local = JSON.parse(await readFile(process.env.ZM_WEB_TEST_CONFIG || join(root, '.trial/config.json'), 'utf8'));
 const source = new URL(local.DATABASE_URL);
 assert.ok(source.hostname === '127.0.0.1' && source.port === '15438' && source.pathname === '/zmtrial', '정해진 로컬 trial DB 접속만 허용합니다.');
-for (const port of [14600, 14610, 14611, 14612]) {
+for (const port of [14600, 14602, 14610, 14611, 14612]) {
   await new Promise((done, reject) => {
     const probe = createNetServer();
     probe.once('error', () => reject(new Error(`시험 포트 ${port}가 이미 사용 중입니다.`)));
@@ -76,7 +78,7 @@ const env = {
   GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '',
 };
 const children = new Set();
-let vite, created = false, cleanupPromise, interrupted = false;
+let vite, adminWeb, created = false, cleanupPromise, interrupted = false;
 function child(args, cwd, visibleLogs = false) {
   assert.equal(interrupted, false, '중단된 시험에서 새 프로세스를 시작하지 않습니다.');
   const processChild = spawn(process.execPath, args, { cwd, env, windowsHide: true, stdio: ['ignore', visibleLogs ? 'inherit' : 'pipe', 'pipe'] });
@@ -100,6 +102,7 @@ function cleanup() {
   const results = await Promise.allSettled([...children].map(stopChild));
   failures.push(...results.filter(result => result.status === 'rejected'));
   try { if (vite) await vite.close(); } catch { failures.push('web'); }
+  try { if (adminWeb) await adminWeb.close(); } catch { failures.push('admin-web'); }
   try {
     if (created) {
       assert.match(name, /^zmwebui_[a-f0-9]{12}$/);
@@ -140,9 +143,17 @@ try {
   }
   assert.ok(ready, '시험 API 준비 시간이 초과되었습니다.');
   child(['--import', 'tsx', 'src/main.ts'], join(root, 'apps/worker'));
+  adminWeb = await createServer({
+    root: adminRoot, configFile: join(adminRoot, 'vite.config.ts'), logLevel: 'error',
+    server: { host: '127.0.0.1', port: 14602, strictPort: true, proxy: { '/v1': 'http://127.0.0.1:14610' } },
+  });
+  await adminWeb.listen();
   vite = await createServer({
-    root: webRoot, configFile: join(webRoot, 'vite.config.ts'), logLevel: 'error',
-    server: { host: '127.0.0.1', port: 14600, strictPort: true, proxy: { '/v1': 'http://127.0.0.1:14610' } },
+    root: webRoot, configFile: join(webRoot, 'vite.config.ts'), mode: 'test', logLevel: 'error',
+    server: { host: '127.0.0.1', port: 14600, strictPort: true, proxy: {
+      '/v1': 'http://127.0.0.1:14610',
+      '^/admin(?:[/?]|$)': { target: 'http://127.0.0.1:14602', ws: true },
+    } },
   });
   assert.equal(interrupted, false, '시험을 중단했습니다.');
   await vite.listen();

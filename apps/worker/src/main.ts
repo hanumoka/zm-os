@@ -1,11 +1,13 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { Database } from "../../api/src/db.js";
 import { config } from "../../api/src/config.js";
 import { workOnce } from "../../api/src/worker.js";
-const values: Record<string, string> = JSON.parse(
-  readFileSync(new URL("../../../.trial/config.json", import.meta.url), "utf8"),
-);
-for (const [key, value] of Object.entries(values)) process.env[key] ??= value;
+// Like the API, accept the isolated test runner's environment in a clean worktree.
+const envPath = new URL("../../../.trial/config.json", import.meta.url);
+if (existsSync(envPath)) {
+  const values: Record<string, string> = JSON.parse(readFileSync(envPath, "utf8"));
+  for (const [key, value] of Object.entries(values)) process.env[key] ??= value;
+}
 const cfg = config(),
   db = new Database(cfg.databaseUrl);
 let running = true;

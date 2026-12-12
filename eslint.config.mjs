@@ -116,10 +116,10 @@ export default tseslint.config(
     },
   },
 
-  // platform-web은 Next.js가 아닌 Vite 앱이라 next/image가 없다. 게임 소개 그림은
+  // 서비스 웹과 개발 문서, 공통 UI는 Vite에서 사용한다. 게임 소개 그림은
   // 우리 API origin에서 그대로 <img>로 보여 준다(zm-docs DEC-0268).
   {
-    files: ['apps/platform-web/**/*.{ts,tsx}'],
+    files: ['apps/{client-web,admin-web,dev-admin-web}/**/*.{ts,tsx}', 'packages/ui/**/*.{ts,tsx}'],
     rules: { '@next/next/no-img-element': 'off' },
   },
 

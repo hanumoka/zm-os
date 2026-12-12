@@ -41,6 +41,46 @@ importers:
         specifier: ^8.65.0
         version: 8.65.0(eslint@10.8.0(jiti@2.7.0))(typescript@5.9.3)
 
+  apps/admin-web:
+    dependencies:
+      '@tabler/icons-react':
+        specifier: ^3.57.0
+        version: 3.57.0(react@19.2.6)
+      '@zm/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
+      '@zm/design-system':
+        specifier: workspace:*
+        version: link:../../packages/design-system
+      '@zm/platform-contracts':
+        specifier: workspace:*
+        version: link:../../packages/platform-contracts
+      '@zm/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      react:
+        specifier: ^19.2.0
+        version: 19.2.6
+      react-dom:
+        specifier: ^19.2.0
+        version: 19.2.6(react@19.2.6)
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.0
+        version: 19.2.15
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.2.3(@types/react@19.2.15)
+      '@vitejs/plugin-react':
+        specifier: ^5.0.4
+        version: 5.2.0(vite@7.3.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^7.1.9
+        version: 7.3.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1)
+
   apps/android:
     dependencies:
       expo:
@@ -121,20 +161,63 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  apps/platform-web:
+  apps/client-web:
     dependencies:
       '@tabler/icons-react':
         specifier: ^3.57.0
         version: 3.57.0(react@19.2.6)
+      '@zm/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
+      '@zm/design-system':
+        specifier: workspace:*
+        version: link:../../packages/design-system
       '@zm/host-bridge':
         specifier: workspace:*
         version: link:../../packages/host-bridge
       '@zm/platform-contracts':
         specifier: workspace:*
         version: link:../../packages/platform-contracts
-      pretendard:
-        specifier: ^1.3.9
-        version: 1.3.9
+      '@zm/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      react:
+        specifier: ^19.2.0
+        version: 19.2.6
+      react-dom:
+        specifier: ^19.2.0
+        version: 19.2.6(react@19.2.6)
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.0
+        version: 19.2.15
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.2.3(@types/react@19.2.15)
+      '@vitejs/plugin-react':
+        specifier: ^5.0.4
+        version: 5.2.0(vite@7.3.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
+      playwright:
+        specifier: ^1.60.0
+        version: 1.60.0
+      tsx:
+        specifier: ^4.20.0
+        version: 4.23.15
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^7.1.9
+        version: 7.3.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  apps/dev-admin-web:
+    dependencies:
+      '@tabler/icons-react':
+        specifier: ^3.57.0
+        version: 3.57.0(react@19.2.6)
+      '@zm/design-system':
+        specifier: workspace:*
+        version: link:../../packages/design-system
       react:
         specifier: ^19.2.0
         version: 19.2.6
@@ -157,9 +240,6 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^5.0.4
         version: 5.2.0(vite@7.3.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
-      playwright:
-        specifier: ^1.60.0
-        version: 1.60.0
       tsx:
         specifier: ^4.20.0
         version: 4.23.15
@@ -278,6 +358,16 @@ importers:
         specifier: ^4.1.7
         version: 4.1.7(@types/node@24.19.2)(@vitest/coverage-v8@4.1.7)(happy-dom@20.11.1)(vite@8.0.14(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
 
+  packages/api-client:
+    dependencies:
+      '@zm/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/cli:
     dependencies:
       '@zm/host-bridge':
@@ -330,6 +420,12 @@ importers:
       vitest:
         specifier: ^4.1.7
         version: 4.1.7(@types/node@24.19.2)(@vitest/coverage-v8@4.1.7)(happy-dom@20.11.1)(vite@8.0.14(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/design-system:
+    dependencies:
+      pretendard:
+        specifier: ^1.3.9
+        version: 1.3.9
 
   packages/host-bridge:
     dependencies:
@@ -404,6 +500,31 @@ importers:
       vitest:
         specifier: ^4.1.7
         version: 4.1.7(@types/node@24.19.2)(@vitest/coverage-v8@4.1.7)(happy-dom@20.11.1)(vite@8.0.14(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/ui:
+    dependencies:
+      '@tabler/icons-react':
+        specifier: ^3.57.0
+        version: 3.57.0(react@19.2.6)
+      '@zm/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+      react:
+        specifier: ^19.2.0
+        version: 19.2.6
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.0
+        version: 19.2.15
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.2.3(@types/react@19.2.15)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^7.1.9
+        version: 7.3.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1)
 
 packages:
 
@@ -7356,20 +7477,20 @@ snapshots:
 
   '@types/babel__core@7.20.5':
     dependencies:
-      '@babel/parser': 7.29.8
-      '@babel/types': 7.29.8
+      '@babel/parser': 7.29.12
+      '@babel/types': 7.29.11
       '@types/babel__generator': 7.27.0
       '@types/babel__template': 7.4.4
       '@types/babel__traverse': 7.28.0
 
   '@types/babel__generator@7.27.0':
     dependencies:
-      '@babel/types': 7.29.8
+      '@babel/types': 7.29.11
 
   '@types/babel__template@7.4.4':
     dependencies:
-      '@babel/parser': 7.29.8
-      '@babel/types': 7.29.8
+      '@babel/parser': 7.29.12
+      '@babel/types': 7.29.11
 
   '@types/babel__traverse@7.28.0':
     dependencies:
@@ -7626,7 +7747,7 @@ snapshots:
       obug: 2.1.1
       std-env: 4.1.0
       tinyrainbow: 3.1.0
-      vitest: 4.1.7(@types/node@24.19.2)(@vitest/coverage-v8@4.1.7)(happy-dom@20.11.1)(vite@8.0.14(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
+      vitest: 4.1.7(@types/node@22.19.19)(@vitest/coverage-v8@4.1.7)(happy-dom@20.11.1)(vite@8.0.14(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
 
   '@vitest/expect@4.1.7':
     dependencies:
@@ -8551,7 +8672,7 @@ snapshots:
 
   estree-walker@3.0.3:
     dependencies:
-      '@types/estree': 1.0.9
+      '@types/estree': 1.0.10
 
   esutils@2.0.3: {}
 

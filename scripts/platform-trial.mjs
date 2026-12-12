@@ -125,10 +125,10 @@ if (command === "setup") {
 }
 const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 const children = [];
-for (const name of ["@zm/api", "@zm/worker", "@zm/platform-web"]) {
+for (const name of ["@zm/api", "@zm/worker", "web:dev"]) {
   const child = spawn(
     pnpm,
-    ["--filter", name, name === "@zm/platform-web" ? "dev" : "start"],
+    name === "web:dev" ? ["run", name] : ["--filter", name, "start"],
     {
       cwd: root,
       stdio: "inherit",

@@ -1,0 +1,116 @@
+import { createHash } from "node:crypto";
+import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Connect, Plugin } from "vite";
+import { z } from "zod";
+import { designations, type Library, type Source } from "./src/dev-admin/model";
+
+const project = fileURLToPath(new URL("../../", import.meta.url));
+const projectDocs = "docs/projects/zm-os/";
+const guide = "docs/research/2026-12-12-zm-os-product-planning.md";
+const decisions = "docs/governance/decisions/";
+const apiDoc = "docs/01-architecture/platform-api-trial.md";
+const viewFile = "docs/01-architecture/dev-admin-views.json";
+const id = z.number().int().positive();
+const viewSchema = z.object({
+  positions: z.array(z.tuple([id, id.max(3), id.max(50)])).min(1),
+  links: z.array(z.tuple([id, id])),
+  cases: z.array(z.object({
+    title: z.string(), source: z.enum(["requirements", "architecture", "policies", "contracts"]),
+    heading: z.string(), note: z.string(), steps: z.array(z.tuple([z.string(), z.string()])).min(1),
+  })).min(1),
+  services: z.array(z.object({
+    label: z.string(), tech: z.string(), icon: z.string(), path: z.string(),
+    href: z.string().regex(/^(?:#[\w/-]+|\/[\w/-]*)$/).refine(v => !v.startsWith("//")), body: z.string(),
+  })).length(6),
+});
+
+export function hubRoot(repo: string): string {
+  if (process.env.ZM_DOCS_ROOT) return resolve(process.env.ZM_DOCS_ROOT);
+  const parent = dirname(repo);
+  const main = basename(parent) === "worktrees" && basename(dirname(parent)) === ".claude"
+    ? dirname(dirname(parent)) : repo;
+  return join(dirname(main), "zm-docs");
+}
+function meta(header: string, key: string) {
+  return header.match(new RegExp("^" + key + ":[ \\t]*(.+)$", "m"))?.[1]?.trim() ?? "";
+}
+
+export async function library(hub: string, repo: string): Promise<Library> {
+  const missing: string[] = [];
+  let modified = 0;
+  const load = async (root: string, path: string, id: string, title?: string): Promise<Source | undefined> => {
+    try {
+      const file = await realpath(join(root, path));
+      const local = relative(await realpath(root), file);
+      if (local.startsWith(".." + sep) || resolve(root, local) !== resolve(root, path)) throw new Error("Outside source");
+      const content = (await readFile(file, "utf8")).replaceAll("\r\n", "\n");
+      const header = content.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+      if (!title && !/\bPRJ-003\b/.test(header)) return;
+      const info = await stat(file);
+      modified = Math.max(modified, info.mtimeMs);
+      const body = content.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+      return {
+        id, path, title: title ?? (meta(header, "title") || id),
+        date: meta(header, "date") || meta(header, "last_reviewed"),
+        status: meta(header, "status"), body,
+      };
+    } catch {
+      missing.push(path);
+    }
+  };
+  const records = await readdir(join(hub, decisions)).catch(() => {
+    missing.push(decisions);
+    return [] as string[];
+  });
+  const pages = await Promise.all([
+    ...Object.entries(designations).map(([id, title]) =>
+      id === "api" ? load(repo, apiDoc, id, title) : load(hub, projectDocs + id + ".md", id, title)),
+    load(hub, guide, "planning-guide", "기획 자료"),
+    ...records.filter(name => /^DEC-\d+-zm-os-[\w-]+\.md$/.test(name)).sort().reverse()
+      .map(name => load(hub, decisions + name, name.split("-").slice(0, 2).join("-"))),
+  ]);
+  const viewData = await load(repo, viewFile, "views", "다이어그램");
+  let views;
+  if (viewData) {
+    try { views = viewSchema.parse(JSON.parse(viewData.body)); }
+    catch { missing.push(viewFile); }
+  }
+  return { docs: pages.filter((item): item is Source => !!item), views, missing: missing.sort(), modified };
+}
+
+const local = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+export const serveLibrary: Connect.NextHandleFunction = async (req, res, next) => {
+  // Keep the original document URL, including query strings and browser-side hash links.
+  if (req.url?.split("?")[0] === "/dev-admin") req.url = req.url.replace("/dev-admin", "/dev-admin/");
+  if (req.url?.split("?")[0] !== "/dev-admin/library.json") return next();
+  const host = req.headers.host ?? "";
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (req.method !== "GET" || !local.has(req.socket.remoteAddress ?? "") ||
+      !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host) ||
+      (req.headers.origin && !["http://" + host, "https://" + host].includes(req.headers.origin)) ||
+      (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin") ||
+      req.headers["x-zm-view"] !== "dev-admin") {
+    res.writeHead(403).end();
+    return;
+  }
+  try {
+    const data = JSON.stringify(await library(hubRoot(project), project));
+    const etag = '"' + createHash("sha256").update(data).digest("hex") + '"';
+    res.setHeader("ETag", etag);
+    if (req.headers["if-none-match"] === etag) { res.writeHead(304).end(); return; }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.end(data);
+  } catch { res.writeHead(500).end(); }
+};
+
+// Do not place local project documents in Vite's public directory or production assets.
+export function devLibrary(): Plugin {
+  return {
+    name: "zm-local-documents",
+    configureServer(server) { server.middlewares.use(serveLibrary); },
+    configurePreviewServer(server) { server.middlewares.use(serveLibrary); },
+  };
+}

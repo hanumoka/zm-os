@@ -70,6 +70,7 @@ jobs:
       # 라우트가 정적으로 바뀌면 셸이 조용히 hydration을 멈추는데, 그것을 막으려고 만든
       # 검사가 로컬 빌드에서만 도는 상태였다.
       - run: pnpm build
+      - run: pnpm test:web-apps
 
   web-flows:
     name: isolated web consent · deletion · moderation · runtime
@@ -86,7 +87,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install browser and Linux dependencies
-        run: pnpm --filter @zm/platform-web exec playwright install --with-deps chromium
+        run: pnpm --filter @zm/client-web exec playwright install --with-deps chromium
       - name: Prepare owned PostgreSQL trial
         run: node scripts/platform-trial.mjs setup
       - name: Verify isolated browser flows
@@ -98,7 +99,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: isolated-web-checks
-          path: apps/platform-web/e2e-out/**/result.json
+          path: apps/client-web/e2e-out/**/result.json
           if-no-files-found: ignore
           retention-days: 7
       - name: Stop owned trial database
