@@ -186,7 +186,9 @@ try {
   assert.deepEqual(await hidden.json(), { code: 'GAME_UNAVAILABLE', message: '이용할 수 없는 게임입니다.' });
   await visitor.reload();
   await visitor.getByRole('heading', { name: '이용할 수 없는 게임입니다.' }).waitFor();
-  assert.equal(await visitor.locator('img').count(), 0);
+  // The persistent header has a logo. The unavailable game must expose no artwork.
+  assert.equal(await visitor.getByRole('main').locator('img').count(), 0);
+  assert.equal(await visitor.locator('img[src*="/v1/games/"]').count(), 0);
   pass('공개를 내리면 소개와 함께 그림 주소도 「이용할 수 없는 게임입니다」');
 
   step = 'operator:limit';
